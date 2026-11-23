@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { webcrypto } from "node:crypto";
 import { createBillingClient } from "./client.ts";
+import { OfferingCatalog } from "./offering-catalog.ts";
 import { TwoKeyError } from "./errors.ts";
 import { memorySessionStore } from "./session.ts";
 
@@ -15,7 +16,7 @@ if (!globalThis.crypto) {
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturePath = join(
   here,
-  "../../../../../../conformance/fixtures/license_payload_v3.json",
+  "../../../../../../conformance/fixtures/license_payload_v4.json",
 );
 
 function b64url(data: Uint8Array): string {
@@ -59,40 +60,92 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
   });
 }
 
-test("createBillingClient restore + catalog gates", async () => {
+const catalogPath = join(
+  here,
+  "../../../../../../conformance/fixtures/acme_catalog_export.json",
+);
+const orgFixturePath = join(
+  here,
+  "../../../../../../conformance/fixtures/license_payload_v4_org.json",
+);
+
+test("createBillingClient restore + host catalog processor", async () => {
   const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as {
     claims: Record<string, unknown>;
   };
   const now = Math.floor(Date.now() / 1000);
-  const { exp: _omitExp, ...rest } = raw.claims;
-  const claims = { ...rest, iat: now };
+  const claims = { ...raw.claims, iat: now };
   const { pem, jwt } = await generateEs256PemAndSign(claims);
   const store = memorySessionStore();
+  const fullCatalog = OfferingCatalog.parse(readFileSync(catalogPath, "utf8"));
+  const catalog = fullCatalog.forHost("web");
   const billing = createBillingClient(
     {
       apiBaseUrl: "https://billing.example.com",
       publicKeyPem: pem,
       storagePrefix: "office-test",
-      catalog: {
-        productIds: ["prod_mail"],
-        offeringCodes: ["scomm_connector_5"],
-        addonCodes: ["scomm_connector"],
-      },
+      catalog,
     },
     { store },
   );
   await billing.pasteLicense(jwt);
   const restored = await billing.restore();
-  assert.equal(restored?.payingParty.id, "pp_test_1");
-  assert.equal(billing.hasProduct("prod_mail"), true);
-  assert.equal(billing.hasOffering("scomm_connector_5"), true);
-  assert.equal(billing.hasAddon("scomm_connector"), true);
-  assert.equal(billing.hasProduct("unknown"), false);
-  assert.equal(
-    billing.hostSubscriptions().every((s) => s.addonCode !== "unknown"),
+  assert.equal(restored?.payingParty.id, "pp_acme_1");
+  // sub_storage_ended has ended; the rest of the license still counts.
+  const processor = billing.licenseProcessor();
+  assert.deepEqual(processor.offerings(), { base: 5, storage: 4 });
+  assert.equal(processor.resourceAmount("disk_space_gb"), 40);
+  assert.equal(processor.holds("beta_tools"), false);
+  assert.equal(processor.holds("legacy_base"), false);
+  const desktop = billing.licenseProcessor({ catalog: fullCatalog.forHost("desktop") });
+  assert.equal(desktop.holds("legacy_base"), true);
+  assert.equal(desktop.offeringCount("base"), 6);
+});
+
+test("pasteLicense merges one license per line", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const personal = JSON.parse(readFileSync(fixturePath, "utf8")) as {
+    claims: Record<string, unknown>;
+  };
+  const org = JSON.parse(readFileSync(orgFixturePath, "utf8")) as {
+    claims: Record<string, unknown>;
+  };
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
     true,
+    ["sign", "verify"],
   );
-  assert.ok(billing.hostSubscriptions().length > 0);
+  const sign = async (claims: object) => {
+    const h = b64url(new TextEncoder().encode(JSON.stringify({ alg: "ES256", typ: "JWT" })));
+    const p = b64url(new TextEncoder().encode(JSON.stringify(claims)));
+    const sig = new Uint8Array(
+      await crypto.subtle.sign(
+        { name: "ECDSA", hash: "SHA-256" },
+        pair.privateKey,
+        new TextEncoder().encode(`${h}.${p}`),
+      ),
+    );
+    return `${h}.${p}.${b64url(sig)}`;
+  };
+  const spki = new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey));
+  const pem =
+    "-----BEGIN PUBLIC KEY-----\n" +
+    Buffer.from(spki).toString("base64").match(/.{1,64}/g)!.join("\n") +
+    "\n-----END PUBLIC KEY-----\n";
+  const text = `${await sign({ ...personal.claims, iat: now })}\n${await sign({ ...org.claims, iat: now })}\n`;
+  const billing = createBillingClient(
+    { apiBaseUrl: "https://billing.example.com", publicKeyPem: pem, storagePrefix: "merge-test" },
+    { store: memorySessionStore() },
+  );
+  const merged = await billing.pasteLicense(text);
+  assert.equal(merged.payingParty.id, "pp_acme_1");
+  assert.equal(
+    merged.subscriptions.filter((s) => s.subscriptionId === "sub_bundle").length,
+    1,
+  );
+  assert.equal(billing.licenseProcessor().offeringCount("storage"), 5);
+  const restored = await billing.restore();
+  assert.equal(restored?.subscriptions.length, 6);
 });
 
 test("restore keeps in-memory license when storage has no JWT", async () => {
@@ -100,8 +153,7 @@ test("restore keeps in-memory license when storage has no JWT", async () => {
     claims: Record<string, unknown>;
   };
   const now = Math.floor(Date.now() / 1000);
-  const { exp: _omitExp, ...rest } = raw.claims;
-  const claims = { ...rest, iat: now };
+  const claims = { ...raw.claims, iat: now };
   const { pem, jwt } = await generateEs256PemAndSign(claims);
   const inner = memorySessionStore();
   const store = {
@@ -119,7 +171,7 @@ test("restore keeps in-memory license when storage has no JWT", async () => {
   );
   await billing.pasteLicense(jwt);
   const restored = await billing.restore();
-  assert.equal(restored?.payingParty.id, "pp_test_1");
+  assert.equal(restored?.payingParty.id, "pp_acme_1");
 });
 
 test("syncLicense does not call GET when online sync is disabled", async () => {

@@ -17,20 +17,26 @@ export {
 } from "./config.js";
 export { TwoKeyError, type ErrorCode } from "./errors.js";
 export {
+  LICENSE_PAYLOAD_VERSION,
   parseLicenseClaims,
-  isSubscriptionActive,
-  licenseEntitlements,
+  splitLicenses,
+  mergeLicenses,
+  hasActiveStatus,
+  isSubscriptionLive,
+  allSubscriptionsEnded,
+  organizationPaidSubscriptions,
+  isOrganizationManaged,
   licenseListsSki,
-  catalogAllowsSubscription,
-  subscriptionFeatureCodes,
+  licenseAllowsDevice,
+  LicenseProcessor,
+  type LicenseProcessorOptions,
   type LicensePayload,
-  type BillingSubscription,
+  type LicenseSubscription,
   type PayingParty,
-  type LicenseOfferingClaim,
+  type LicenseUsingParty,
   type LicenseDeviceClaim,
-  type LicenseEntitlementsView,
 } from "./license.js";
-export { verifyLicenseJwt } from "./verify.js";
+export { verifyLicenseJwt, verifyLicenseJwts } from "./verify.js";
 export {
   BrowserSessionManager,
   localStorageSessionStore,
@@ -40,15 +46,16 @@ export {
 } from "./session.js";
 export { parsePlan, type Plan } from "./catalog.js";
 export {
-  type OfferingCatalog,
-  type HostsCatalogDocument,
-  type HostCatalogSlice,
-  catalogProductKeys,
-  catalogKnowsProduct,
-  catalogKnowsOffering,
-  catalogKnowsAddon,
-  parseHostsCatalog,
-  catalogForHost,
+  CATALOG_EXPORT_VERSION,
+  OfferingCatalog,
+  hostSellsOffering,
+  hostLicensesPlatform,
+  type CatalogHost,
+  type CatalogProduct,
+  type CatalogResource,
+  type CatalogOffering,
+  type CatalogPlan,
+  type CatalogPricing,
 } from "./offering-catalog.js";
 export {
   LicenseDeviceKeystore,

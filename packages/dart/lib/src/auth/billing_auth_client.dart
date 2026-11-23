@@ -2,7 +2,7 @@ import 'package:better_auth/better_auth.dart' as ba;
 
 import '../api/billing_api_client.dart';
 import '../config/billing_sdk_config.dart';
-import '../session/license_entitlements.dart';
+import '../session/license_poll.dart';
 import '../logging/sdk_logger.dart';
 import 'billing_api_token_mint.dart';
 import 'billing_auth_discovery.dart';

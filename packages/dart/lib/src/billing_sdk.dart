@@ -9,12 +9,13 @@ import 'package:two_key_dart_sdk/src/keys/public_key_loader.dart';
 import 'package:two_key_dart_sdk/src/keys/public_key_loader_asset.dart';
 import 'package:two_key_dart_sdk/src/license/dart_license_verify.dart';
 import 'package:two_key_dart_sdk/src/models/billing_stats.dart';
-import 'package:two_key_dart_sdk/src/models/billing_subscription.dart';
 import 'package:two_key_dart_sdk/src/models/billing_token_error.dart';
 import 'package:two_key_dart_sdk/src/models/billing_token_payload.dart';
-import 'package:two_key_dart_sdk/src/models/license_entitlements.dart';
+import 'package:two_key_dart_sdk/src/catalog/offering_catalog.dart';
+import 'package:two_key_dart_sdk/src/crypto/billing_crypto_provider.dart';
+import 'package:two_key_dart_sdk/src/license/license_processor.dart';
 
-/// Client SDK for **using-party apps**: auth token → license sync → offline entitlements.
+/// Client SDK for **using-party apps**: auth token → license sync → offline license processing.
 ///
 /// License **offline verify** uses `two-key-core` when the native library is
 /// loaded, otherwise Dart ES256. Sync/bootstrap still require the native
@@ -216,21 +217,22 @@ class BillingSdk {
 
   static BillingTokenPayload? getPayload() => _currentPayload;
 
-  /// Gate view for the last verified license. Uses [BillingSdkConfig.catalog]
-  /// when [configureFrom] was called with one.
-  static LicenseEntitlements? entitlements() {
+  /// Sums and gates over the last verified license (merged when several were
+  /// pasted), or null when there is none. Uses [catalog], else
+  /// [BillingSdkConfig.catalog] from [configureFrom]; [clock] defaults to
+  /// `DateTime.now`.
+  static LicenseProcessor? licenseProcessor({
+    OfferingCatalog? catalog,
+    DateTime Function()? clock,
+  }) {
     final payload = _currentPayload;
     if (payload == null) return null;
-    return LicenseEntitlements.fromPayload(payload, catalog: _config?.catalog);
+    return LicenseProcessor(
+      payload,
+      catalog: catalog ?? _config?.catalog,
+      clock: clock,
+    );
   }
-
-  /// Seats this binary may show (`catalog ∩ JWT`). Empty when no license.
-  static List<BillingSubscription> hostSubscriptions() =>
-      entitlements()?.subscriptions ?? const [];
-
-  /// Product → feature → `{ count, …resources }`. No prices. Query on app start.
-  static Map<String, Object?>? normalizedEntitlements() =>
-      entitlements()?.toNormalizedJson();
 
   static Future<SyncResult> syncFromServer({
     required String authorizationToken,
@@ -330,9 +332,18 @@ class BillingSdk {
     final pem = _pemOrThrow;
     final core = _rust ?? RustBillingCore.tryOpen();
     _rust = core;
-    final result = core != null
+    var result = core != null
         ? core.verifyLicense(publicKeyPem: pem, jwt: trimmed)
         : verifyLicenseJwtDart(jwt: trimmed, publicKeyPem: pem);
+    // A native core may refuse a license where only some subscriptions
+    // ended. A license is usable while one has not ended, so re-check in
+    // Dart (signature included), which refuses only when all have ended.
+    if (core != null &&
+        result is VerifyFailure &&
+        result.error.reason == BillingTokenErrorReason.expired &&
+        BillingCryptoProvider.isInstalled) {
+      result = verifyLicenseJwtDart(jwt: trimmed, publicKeyPem: pem);
+    }
     if (result case VerifySuccess(:final payload)) {
       _currentPayload = payload;
     }

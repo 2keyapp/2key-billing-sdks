@@ -743,74 +743,119 @@ components:
           type: boolean
     LicenseClaims:
       type: object
-      description: Decoded ES256 license JWT payload (see conformance/fixtures)
-      required: [payload_version, paying_party, subscriptions]
+      description: >-
+        Decoded ES256 license JWT payload, version 4 (see
+        conformance/fixtures/license_payload_v4.json). Per subscription the
+        granted offerings and resources are already multiplied by billing;
+        clients add up live subscriptions only.
+      required: [payload_version, iss, aud, iat, paying_party, using_party, devices, subscriptions]
       properties:
         payload_version:
           type: integer
+          enum: [4]
         iss:
           type: string
         aud:
           type: string
         iat:
           type: integer
-        exp:
-          type: integer
         paying_party:
           type: object
-          required: [id, billing_email]
+          required: [id, billing_email, organization_name]
           properties:
             id:
-              type: string
-            identity_provider:
-              type: string
-            identity_subject:
               type: string
             billing_email:
               type: string
             organization_name:
               type: string
+        using_party:
+          type: object
+          required: [identity_provider, identity_subject]
+          properties:
+            identity_provider:
+              type: string
+            identity_subject:
+              type: string
+            member_id:
+              type: string
+            email:
+              type: string
+        devices:
+          type: array
+          items:
+            type: object
+            required: [ski, device_id]
+            properties:
+              ski:
+                type: string
+              device_id:
+                type: string
+              platform:
+                type: string
+              friendly_name:
+                type: string
         subscriptions:
           type: array
           items:
             type: object
             required:
               - subscription_id
-              - plan_id
-              - product_id
-              - plan_name
-              - product_name
-              - subscription_status
+              - paying_party_id
+              - product
+              - plan
+              - quantity
+              - status
+              - billing_interval
+              - valid_from
               - valid_until
+              - offerings
+              - resources
             properties:
               subscription_id:
                 type: string
-              plan_id:
+              paying_party_id:
                 type: string
-              product_id:
-                type: string
-              plan_name:
-                type: string
-              product_name:
-                type: string
-              subscription_status:
-                type: string
-              valid_until:
+              product:
+                type: object
+                required: [code, name]
+                properties:
+                  code:
+                    type: string
+                  name:
+                    type: string
+              plan:
+                type: object
+                required: [code, name, is_bundle]
+                properties:
+                  code:
+                    type: string
+                  name:
+                    type: string
+                  is_bundle:
+                    type: boolean
+              quantity:
                 type: integer
-              valid_from:
-                type: integer
+              status:
+                type: string
               billing_interval:
                 type: string
-              addon_code:
-                type: string
-              using_party_identity_provider:
-                type: string
-              using_party_identity_subject:
-                type: string
-              using_party_email:
-                type: string
-              assigned_user_party_id:
-                type: string
+              valid_from:
+                type: integer
+                description: Unix seconds, current period start.
+              valid_until:
+                type: integer
+                description: Unix seconds, current period end. Ended entries are not counted.
+              offerings:
+                type: object
+                description: Offering code to granted units.
+                additionalProperties:
+                  type: integer
+              resources:
+                type: object
+                description: Resource key to granted amount.
+                additionalProperties:
+                  type: number
     RegisterMachineAuthnRequest:
       type: object
       required: [payingPartyId, memberId, entityId, package, rootSki, caCertPem]

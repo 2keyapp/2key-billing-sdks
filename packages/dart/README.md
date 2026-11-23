@@ -19,7 +19,9 @@ import 'package:two_key_dart_sdk/billing_dart_sdk.dart';
 
 Host apps depend on **this package only** — never `better_auth` or private `two-key-core` source.
 
-Pass an optional [`OfferingCatalog`](lib/src/catalog/offering_catalog.dart) in `BillingSdkConfig.catalog` so `hasProduct` / `hasOffering` / `hasAddon` and `BillingSdk.hostSubscriptions()` are fail-closed against the offerings this binary knows. Bake **this tenant’s** `hosts.json` and pass `HostsCatalog.fromJson(...).forHost('<hostKey>')`. The SDK does not ship a product catalog. Gates and seat UI must use `BillingSdk.entitlements()` / `hostSubscriptions()`, not `payload.subscriptions` (raw JWT for device bind only). Device bind: `LicenseDeviceKeystore.ensureForAccount` then `BillingApiClient.bindLicenseDevice` / `listLicenseDevices` / `revokeLicenseDevice`.
+Licenses are payload v4 only (`BillingTokenPayload.fromJson` refuses other versions). `BillingSdk.licenseProcessor()` returns a [`LicenseProcessor`](lib/src/license/license_processor.dart) over the verified (and, for several pasted licenses, merged) license: `plans()`, `offerings()`, `resources()`, `offeringCount`, `resourceAmount`, `holdsPlan`, `holds`, `sources`, `expiryFor`. Only live subscriptions count (active or trialing, `validUntil` after now); the server already multiplied the amounts.
+
+Pass an [`OfferingCatalog`](lib/src/catalog/offering_catalog.dart) parsed from the tenant's bundled catalog export (`OfferingCatalog.parse(jsonText).forHost('<hostKey>')`) in `BillingSdkConfig.catalog` (or to `licenseProcessor(catalog: …)`) so codes this host does not know are dropped (fail closed). The catalog also lists plans with prices for an in-app shop. The SDK does not ship a product catalog. Device checks use `payload.devices` / `listsSki` / `allowsDevice`. Device bind: `LicenseDeviceKeystore.ensureForAccount` then `BillingApiClient.bindLicenseDevice` / `listLicenseDevices` / `revokeLicenseDevice`.
 
 Native license path can use FFI against a prebuilt core binary from **`2key-core-sdk`** Releases (`scripts/fetch-binaries.*` + `TWOKEY_CORE_LIB`).
 

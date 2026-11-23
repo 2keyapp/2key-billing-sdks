@@ -7,7 +7,7 @@ import 'package:pointycastle/export.dart' as pc;
 import 'package:pointycastle/asn1.dart';
 import 'package:two_key_dart_sdk/two_key_dart_sdk.dart';
 
-/// Pure-Dart provider for tests only. The Scomm app installs an OpenSSL one.
+/// Pure-Dart provider for tests only. Hosts install their own (e.g. OpenSSL).
 final class TestBillingCrypto implements BillingCryptoProvider {
   const TestBillingCrypto();
 

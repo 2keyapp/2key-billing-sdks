@@ -5,9 +5,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
-  group('shouldPollLicenseEntitlements', () {
+  group('shouldPollLicense', () {
     test('false when session is null', () {
-      expect(shouldPollLicenseEntitlements(null), isFalse);
+      expect(shouldPollLicense(null), isFalse);
     });
 
     test('false when no seat and no license subscriptions', () {
@@ -28,7 +28,7 @@ void main() {
           hasAssignedSeatForIdentity: false,
         ),
       );
-      expect(shouldPollLicenseEntitlements(session), isFalse);
+      expect(shouldPollLicense(session), isFalse);
     });
 
     test('true when assigned seat flag is set', () {
@@ -49,7 +49,7 @@ void main() {
           hasAssignedSeatForIdentity: true,
         ),
       );
-      expect(shouldPollLicenseEntitlements(session), isTrue);
+      expect(shouldPollLicense(session), isTrue);
     });
   });
 

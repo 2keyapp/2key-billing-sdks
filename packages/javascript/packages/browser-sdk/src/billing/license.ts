@@ -1,34 +1,26 @@
+/**
+ * License payload v4: verified claims, multi-license merge, and the
+ * `LicenseProcessor` that adds up live subscriptions. Same behaviour as the
+ * Dart `BillingTokenPayload` / `LicenseProcessor`.
+ */
 import { TwoKeyError } from "./errors.js";
-import {
-  catalogKnowsAddon,
-  catalogKnowsOffering,
-  catalogKnowsProduct,
-  type OfferingCatalog,
-} from "./offering-catalog.js";
+import type { OfferingCatalog } from "./offering-catalog.js";
 
-function getKey(m: Record<string, unknown>, snake: string, camel: string): unknown {
-  return m[snake] ?? m[camel];
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
-function asInt(v: unknown): number | undefined {
-  if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
-  if (typeof v === "string" && v.trim() !== "") {
-    const n = Number(v);
-    if (Number.isFinite(n)) return Math.trunc(n);
-  }
-  return undefined;
-}
+/** The only license payload version this SDK reads. */
+export const LICENSE_PAYLOAD_VERSION = 4;
 
 export type PayingParty = {
   id: string;
+  billingEmail: string;
+  organizationName: string;
+};
+
+export type LicenseUsingParty = {
   identityProvider: string;
   identitySubject: string;
-  billingEmail: string;
-  organizationName?: string;
+  /** Organization membership this license belongs to. Absent on an identity-wide snapshot. */
+  memberId?: string;
+  email?: string;
 };
 
 export type LicenseDeviceClaim = {
@@ -38,621 +30,371 @@ export type LicenseDeviceClaim = {
   friendlyName?: string;
 };
 
-export type LicenseOfferingClaim = {
-  offeringId: string;
-  offeringCode: string;
-  productId: string;
-  productName?: string;
-  productCode?: string;
-  units: number;
-  resources: Record<string, unknown>;
-};
-
-/** Catalog product name, then code, then serial id — one key so SUM does not double-count. */
-function productGroupKey(offering: LicenseOfferingClaim): string {
-  const name = offering.productName?.trim();
-  if (name) return name;
-  const code = offering.productCode?.trim();
-  if (code) return code;
-  return offering.productId.trim();
-}
-
-const NON_RESOURCE_KEYS = new Set([
-  "addon_code",
-  "addonCode",
-  "surfaces",
-  "platforms",
-  "usage_grants",
-  "usageGrants",
-]);
-
-function featureGroupKey(offering: LicenseOfferingClaim): string {
-  const addon = offering.resources.addon_code ?? offering.resources.addonCode;
-  if (typeof addon === "string" && addon.trim() !== "") return addon.trim();
-  return offering.offeringCode.trim();
-}
-
-export type NormalizedProducts = Record<string, Record<string, Record<string, number>>>;
-
-export type BillingSubscription = {
+/**
+ * One subscription on a license, with what it grants. `offerings` and
+ * `resources` are already multiplied by the server; clients only add them up.
+ */
+export type LicenseSubscription = {
   subscriptionId: string;
-  planId: string;
-  productId: string;
-  planName: string;
-  productName: string;
+  /** Differs from the license `payingParty.id` when an organization pays. */
+  payingPartyId: string;
+  product: { code: string; name: string };
+  plan: { code: string; name: string; isBundle: boolean };
   quantity: number;
-  subscriptionStatus: string;
+  status: string;
+  billingInterval: string;
+  validFromUnix: number;
+  /** End of the current period (unix seconds). After it the subscription is not counted. */
   validUntilUnix: number;
-  validFromUnix?: number;
-  billingInterval?: string;
-  addonCode?: string;
-  maxDevices?: number;
-  offerings: LicenseOfferingClaim[];
-  usingPartyIdentityProvider?: string;
-  usingPartyIdentitySubject?: string;
-  usingPartyEmail?: string;
-  assignedUserPartyId?: string;
-  devices: LicenseDeviceClaim[];
+  /** Offering code → granted units. */
+  offerings: Readonly<Record<string, number>>;
+  /** Resource key → granted amount. */
+  resources: Readonly<Record<string, number>>;
 };
 
 export type LicensePayload = {
-  payloadVersion: number;
-  /** Optional JWT `exp` if present. License validity is subscription `valid_until`. */
-  expiresAtUnix?: number;
-  issuedAtUnix?: number;
+  payloadVersion: typeof LICENSE_PAYLOAD_VERSION;
   issuer?: string;
   audience?: string;
+  issuedAtUnix?: number;
   payingParty: PayingParty;
-  subscriptions: BillingSubscription[];
-  /** Raw server entitlements when payload_version >= 3. */
-  entitlementsJson?: Record<string, unknown>;
+  usingParty: LicenseUsingParty;
+  /** Every device the license covers. */
+  devices: LicenseDeviceClaim[];
+  subscriptions: LicenseSubscription[];
 };
 
-function parsePayingParty(raw: unknown): PayingParty {
-  if (!raw || typeof raw !== "object") {
-    throw new TwoKeyError("license_malformed", "paying_party object required");
+function malformed(message: string): never {
+  throw new TwoKeyError("license_malformed", message);
+}
+
+function obj(raw: unknown, label: string): Record<string, unknown> {
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
+    malformed(`${label} object required`);
   }
-  const m = raw as Record<string, unknown>;
-  const id = asString(getKey(m, "id", "id"));
-  const billingEmail = asString(getKey(m, "billing_email", "billingEmail"));
-  if (!id) throw new TwoKeyError("license_malformed", "paying_party.id required");
-  if (billingEmail === undefined) {
-    throw new TwoKeyError("license_malformed", "paying_party.billing_email required");
+  return raw as Record<string, unknown>;
+}
+
+/** Non-empty id as a string; billing ids may arrive as strings or numbers. */
+function idString(v: unknown): string | undefined {
+  if (typeof v === "string") {
+    const t = v.trim();
+    return t === "" ? undefined : t;
   }
-  let identityProvider = asString(getKey(m, "identity_provider", "identityProvider"));
-  let identitySubject = asString(getKey(m, "identity_subject", "identitySubject"));
-  const sso = asString(getKey(m, "sso_id", "ssoId"));
-  if ((!identityProvider || !identitySubject) && sso) {
-    identityProvider = identityProvider || "legacy";
-    identitySubject = identitySubject || sso;
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return undefined;
+}
+
+function int(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : undefined;
+}
+
+function amounts(raw: unknown, label: string, integer: boolean): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(obj(raw, label))) {
+    if (typeof v !== "number" || !Number.isFinite(v)) malformed(`${label}.${k} must be a number`);
+    out[k] = integer ? Math.trunc(v) : v;
   }
-  if (!identityProvider || !identitySubject) {
-    throw new TwoKeyError(
-      "license_malformed",
-      "paying_party: identity_provider and identity_subject required (or legacy sso_id)",
-    );
-  }
+  return out;
+}
+
+function parseSubscription(raw: unknown, index: number): LicenseSubscription {
+  const m = obj(raw, `subscriptions[${index}]`);
+  const requireId = (key: string) => idString(m[key]) ?? malformed(`subscriptions[].${key} required`);
+  const requireInt = (key: string) =>
+    int(m[key]) ?? malformed(`subscriptions[].${key} required (number)`);
+  const product = obj(m.product, "subscriptions[].product");
+  const plan = obj(m.plan, "subscriptions[].plan");
+  const productCode = idString(product.code) ?? malformed("subscriptions[].product.code required");
+  const planCode = idString(plan.code) ?? malformed("subscriptions[].plan.code required");
   return {
-    id,
-    identityProvider,
-    identitySubject,
-    billingEmail,
-    organizationName: asString(getKey(m, "organization_name", "organizationName")),
+    subscriptionId: requireId("subscription_id"),
+    payingPartyId: requireId("paying_party_id"),
+    product: {
+      code: productCode,
+      name: typeof product.name === "string" ? product.name : productCode,
+    },
+    plan: {
+      code: planCode,
+      name: typeof plan.name === "string" ? plan.name : planCode,
+      isBundle: plan.is_bundle === true,
+    },
+    quantity: requireInt("quantity"),
+    status: requireId("status"),
+    billingInterval: idString(m.billing_interval) ?? "",
+    validFromUnix: requireInt("valid_from"),
+    validUntilUnix: requireInt("valid_until"),
+    offerings: amounts(m.offerings, "subscriptions[].offerings", true),
+    resources: amounts(m.resources, "subscriptions[].resources", false),
   };
 }
 
-function parseOffering(raw: unknown, index: number): LicenseOfferingClaim {
-  if (!raw || typeof raw !== "object") {
-    throw new TwoKeyError("license_malformed", `offerings[${index}] must be an object`);
-  }
-  const m = raw as Record<string, unknown>;
-  const offeringId = asString(getKey(m, "offering_id", "offeringId"));
-  const offeringCode = asString(getKey(m, "offering_code", "offeringCode"));
-  const productId = asString(getKey(m, "product_id", "productId"));
-  if (!offeringId) {
-    throw new TwoKeyError("license_malformed", "offerings[].offering_id required");
-  }
-  if (!offeringCode) {
-    throw new TwoKeyError("license_malformed", "offerings[].offering_code required");
-  }
-  if (!productId) {
-    throw new TwoKeyError("license_malformed", "offerings[].product_id required");
-  }
-  const resourcesRaw = m.resources;
-  const resources =
-    resourcesRaw && typeof resourcesRaw === "object" && !Array.isArray(resourcesRaw)
-      ? (resourcesRaw as Record<string, unknown>)
-      : {};
-  return {
-    offeringId,
-    offeringCode,
-    productId,
-    productName: asString(getKey(m, "product_name", "productName")),
-    productCode: asString(getKey(m, "product_code", "productCode")),
-    units: Math.max(1, asInt(getKey(m, "units", "units")) ?? 1),
-    resources,
-  };
-}
-
-function parseDeviceClaim(raw: unknown): LicenseDeviceClaim | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const m = raw as Record<string, unknown>;
-  const ski = asString(m.ski);
-  if (!ski) return undefined;
+function parseDevice(raw: unknown, index: number): LicenseDeviceClaim {
+  const m = obj(raw, `devices[${index}]`);
+  const ski = typeof m.ski === "string" && m.ski !== "" ? m.ski : malformed("devices[].ski required");
+  const friendly = typeof m.friendly_name === "string" ? m.friendly_name.trim() : "";
   return {
     ski,
-    deviceId: asString(getKey(m, "device_id", "deviceId")) ?? "",
-    platform: asString(m.platform),
-    friendlyName: asString(getKey(m, "friendly_name", "friendlyName")),
+    deviceId: idString(m.device_id) ?? "",
+    platform: typeof m.platform === "string" && m.platform ? m.platform : undefined,
+    friendlyName: friendly || undefined,
   };
 }
 
-function parseSubscription(raw: unknown, index: number): BillingSubscription {
-  if (!raw || typeof raw !== "object") {
-    throw new TwoKeyError("license_malformed", `subscriptions[${index}] must be an object`);
-  }
-  const m = raw as Record<string, unknown>;
-  const require = (snake: string, camel: string) => {
-    const v = asString(getKey(m, snake, camel));
-    if (!v) {
-      throw new TwoKeyError("license_malformed", `subscriptions[].${snake} required`);
-    }
-    return v;
-  };
-  const validUntilUnix = asInt(getKey(m, "valid_until", "validUntil"));
-  if (validUntilUnix === undefined) {
-    throw new TwoKeyError(
-      "license_malformed",
-      "subscriptions[].valid_until required (Unix timestamp)",
+/**
+ * Parse verified license claims. Throws `TwoKeyError("license_malformed")`
+ * when a field is missing or `payload_version` is not 4.
+ */
+export function parseLicenseClaims(claims: unknown): LicensePayload {
+  const m = obj(claims, "license payload");
+  const version = int(m.payload_version);
+  if (version === undefined) malformed("payload_version (number) required");
+  if (version !== LICENSE_PAYLOAD_VERSION) {
+    malformed(
+      `Unsupported license payload_version ${version}; this SDK reads version ${LICENSE_PAYLOAD_VERSION} only. Get a new license from the billing portal.`,
     );
   }
-
-  const offeringsRaw = m.offerings;
-  const offerings: LicenseOfferingClaim[] = [];
-  if (Array.isArray(offeringsRaw)) {
-    offeringsRaw.forEach((item, i) => offerings.push(parseOffering(item, i)));
-  }
-
-  let productId = asString(getKey(m, "product_id", "productId")) ?? "";
-  let productName = asString(getKey(m, "product_name", "productName")) ?? "";
-  if (!productId && offerings[0]) productId = offerings[0].productId;
-  if (!productName && offerings[0]?.productName) productName = offerings[0].productName;
-  if (!productId) {
-    throw new TwoKeyError("license_malformed", "subscriptions[].product_id required");
-  }
-  if (!productName && offerings.length === 0) {
-    throw new TwoKeyError("license_malformed", "subscriptions[].product_name required");
-  }
-
-  let addonCode = asString(getKey(m, "addon_code", "addonCode"));
-  if (!addonCode) {
-    for (const o of offerings) {
-      const a = o.resources.addon_code ?? o.resources.addonCode;
-      if (typeof a === "string" && a) {
-        addonCode = a;
-        break;
-      }
-    }
-  }
-
+  const pp = obj(m.paying_party, "paying_party");
+  const up = obj(m.using_party, "using_party");
+  if (!Array.isArray(m.subscriptions)) malformed("subscriptions array required");
+  if (!Array.isArray(m.devices)) malformed("devices array required");
+  const billingEmail = pp.billing_email;
+  if (typeof billingEmail !== "string") malformed("paying_party.billing_email required");
+  const identityProvider = idString(up.identity_provider);
+  const identitySubject = idString(up.identity_subject);
+  if (!identityProvider) malformed("using_party.identity_provider required");
+  if (!identitySubject) malformed("using_party.identity_subject required");
   return {
-    subscriptionId: require("subscription_id", "subscriptionId"),
-    planId: require("plan_id", "planId"),
-    productId,
-    planName: require("plan_name", "planName"),
-    productName: productName || productId,
-    quantity: Math.max(1, asInt(getKey(m, "quantity", "quantity")) ?? 1),
-    subscriptionStatus: require("subscription_status", "subscriptionStatus"),
-    validUntilUnix,
-    validFromUnix: asInt(getKey(m, "valid_from", "validFrom")),
-    billingInterval: asString(getKey(m, "billing_interval", "billingInterval")),
-    addonCode,
-    maxDevices: asInt(getKey(m, "max_devices", "maxDevices")),
-    offerings,
-    usingPartyIdentityProvider: asString(
-      getKey(m, "using_party_identity_provider", "usingPartyIdentityProvider"),
-    ),
-    usingPartyIdentitySubject: asString(
-      getKey(m, "using_party_identity_subject", "usingPartyIdentitySubject"),
-    ),
-    usingPartyEmail: asString(getKey(m, "using_party_email", "usingPartyEmail")),
-    assignedUserPartyId: asString(getKey(m, "assigned_user_party_id", "assignedUserPartyId")),
-    devices: Array.isArray(m.devices)
-      ? m.devices.map(parseDeviceClaim).filter((d): d is LicenseDeviceClaim => !!d)
-      : [],
-  };
-}
-
-/** Parse license JWT claims object (after signature verify). */
-export function parseLicenseClaims(claims: unknown): LicensePayload {
-  if (!claims || typeof claims !== "object") {
-    throw new TwoKeyError("license_malformed", "Expected JSON object payload");
-  }
-  const m = claims as Record<string, unknown>;
-  const payloadVersion = asInt(getKey(m, "payload_version", "payloadVersion"));
-  if (payloadVersion === undefined) {
-    throw new TwoKeyError("license_malformed", "payload_version (number) required");
-  }
-  const subscriptionsRaw = m.subscriptions;
-  if (!Array.isArray(subscriptionsRaw)) {
-    throw new TwoKeyError("license_malformed", "subscriptions array required");
-  }
-  const entitlementsRaw = m.entitlements;
-  const entitlementsJson =
-    entitlementsRaw && typeof entitlementsRaw === "object" && !Array.isArray(entitlementsRaw)
-      ? (entitlementsRaw as Record<string, unknown>)
-      : undefined;
-  return {
-    payloadVersion,
-    expiresAtUnix: asInt(m.exp),
-    issuedAtUnix: asInt(m.iat),
-    issuer: asString(m.iss),
+    payloadVersion: LICENSE_PAYLOAD_VERSION,
+    issuer: typeof m.iss === "string" ? m.iss : undefined,
     audience: typeof m.aud === "string" ? m.aud : undefined,
-    payingParty: parsePayingParty(getKey(m, "paying_party", "payingParty")),
-    subscriptions: subscriptionsRaw.map(parseSubscription),
-    entitlementsJson,
+    issuedAtUnix: int(m.iat),
+    payingParty: {
+      id: idString(pp.id) ?? malformed("paying_party.id required"),
+      billingEmail,
+      organizationName: typeof pp.organization_name === "string" ? pp.organization_name : "",
+    },
+    usingParty: {
+      identityProvider,
+      identitySubject,
+      memberId: idString(up.member_id),
+      email: typeof up.email === "string" && up.email ? up.email : undefined,
+    },
+    devices: m.devices.map(parseDevice),
+    subscriptions: m.subscriptions.map(parseSubscription),
   };
 }
 
-export function isSubscriptionActive(status: string): boolean {
-  const s = status.toLowerCase();
+/** License keys in pasted or stored text: one signed license per line. */
+export function splitLicenses(text: string): string[] {
+  return text.split(/\s+/).filter((part) => part !== "");
+}
+
+/**
+ * One view over several verified licenses for the same device (billing signs
+ * one per organization membership). Subscriptions are joined in order and a
+ * repeated `subscriptionId` keeps the first; devices are deduplicated by SKI;
+ * paying party, using party and issuer fields come from the first license.
+ */
+export function mergeLicenses(payloads: readonly LicensePayload[]): LicensePayload {
+  const first = payloads[0];
+  if (!first) throw new TwoKeyError("license_malformed", "At least one license is required");
+  if (payloads.length === 1) return first;
+  const seenSubs = new Set<string>();
+  const seenSkis = new Set<string>();
+  return {
+    ...first,
+    subscriptions: payloads
+      .flatMap((p) => p.subscriptions)
+      .filter((s) => !seenSubs.has(s.subscriptionId) && !!seenSubs.add(s.subscriptionId)),
+    devices: payloads
+      .flatMap((p) => p.devices)
+      .filter((d) => !seenSkis.has(d.ski) && !!seenSkis.add(d.ski)),
+  };
+}
+
+function currentUnix(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+/** Status is `active` or `trialing`. */
+export function hasActiveStatus(sub: LicenseSubscription): boolean {
+  const s = sub.status.toLowerCase();
   return s === "active" || s === "trialing";
 }
 
-export type LicenseEntitlementsView = {
-  /** product name → resourceKey → summed quantity */
-  byProduct: Record<string, Record<string, number>>;
-  maxDevices: number;
-  /** Active add-on codes (no prices). Parity with Dart `LicenseEntitlements.addons`. */
-  addonCodes: string[];
-  /** Active offering codes (no prices). Parity with Dart `LicenseEntitlements.offeringCodes`. */
-  offeringCodes: string[];
-  /**
-   * Seats this host may show (`catalog ∩ JWT`). When no catalog is configured,
-   * this is the raw JWT list. Device bind still uses `payload.subscriptions`.
-   */
-  subscriptions: BillingSubscription[];
-  /**
-   * Product → feature → `{ count, …resources }`. No prices, no plan rows.
-   * Apps should query this on start. `count` is COUNT(*) of granted units.
-   */
-  normalizedJson: () => { products: NormalizedProducts };
-  hasAddon: (code: string) => boolean;
-  hasOffering: (code: string) => boolean;
-  hasProduct: (productId: string) => boolean;
-  resourceForProduct: (productId: string, resourceKey: string, defaultValue?: number) => number;
-  resourceInt: (key: string, defaultValue?: number) => number;
-  maxDevicesForProduct: (productId: string, defaultValue?: number) => number;
-  earliestExpiryUnix: () => number | undefined;
-  /** True when [localSki] is listed, or no subscription has bound devices yet. */
-  allowsDevice: (localSki: string) => boolean;
-};
-
-/** True when any subscription lists [ski] in `devices`. */
-export function licenseListsSki(payload: LicensePayload | null | undefined, ski: string): boolean {
-  if (!payload) return false;
-  const needle = ski.trim();
-  if (!needle) return false;
-  for (const s of payload.subscriptions) {
-    if (s.devices.some((d) => d.ski === needle)) return true;
-  }
-  return false;
-}
-
-/** Addon / offering codes on a seat (JWT may list codes this host does not gate). */
-export function subscriptionFeatureCodes(sub: BillingSubscription): string[] {
-  const codes: string[] = [];
-  const push = (value: string | undefined) => {
-    const n = value?.trim();
-    if (n && !codes.includes(n)) codes.push(n);
-  };
-  push(sub.addonCode);
-  for (const offering of sub.offerings) {
-    push(offering.offeringCode);
-    const addon = offering.resources.addon_code ?? offering.resources.addonCode;
-    if (typeof addon === "string") push(addon);
-  }
-  return codes;
+/** Counted at [nowUnix]: active or trialing, and `validUntil` after now. */
+export function isSubscriptionLive(sub: LicenseSubscription, nowUnix: number = currentUnix()): boolean {
+  return hasActiveStatus(sub) && sub.validUntilUnix > nowUnix;
 }
 
 /**
- * Fail-closed host slice: a seat is visible only when at least one of its
- * feature codes is in this binary’s catalog. JWT-only codes stay off.
- * Sharing a product name with the catalog is not enough when the seat
- * also lists add-on / offering codes this host does not gate.
+ * True when the license has subscriptions and every one has ended. A license
+ * with one subscription not ended is usable; ended ones are just not counted.
  */
-export function catalogAllowsSubscription(
-  catalog: OfferingCatalog,
-  sub: BillingSubscription,
-): boolean {
-  const codes = subscriptionFeatureCodes(sub);
-  if (codes.length === 0) {
-    return (
-      catalogKnowsProduct(catalog, sub.productId) ||
-      catalogKnowsProduct(catalog, sub.productName)
-    );
-  }
-  return codes.some(
-    (code) => catalogKnowsAddon(catalog, code) || catalogKnowsOffering(catalog, code),
+export function allSubscriptionsEnded(payload: LicensePayload, nowUnix: number = currentUnix()): boolean {
+  return (
+    payload.subscriptions.length > 0 && payload.subscriptions.every((s) => s.validUntilUnix <= nowUnix)
   );
 }
 
-function subscriptionProductAliases(sub: BillingSubscription): string[] {
-  const aliases: string[] = [];
-  const push = (value: string | undefined) => {
-    const n = value?.trim();
-    if (n && !aliases.includes(n)) aliases.push(n);
-  };
-  push(sub.productId);
-  push(sub.productName);
-  for (const offering of sub.offerings) {
-    push(offering.productId);
-    push(offering.productCode);
-    push(offering.productName);
-  }
-  return aliases;
+/** Subscriptions an organization pays for (paying party is not the holder's own). */
+export function organizationPaidSubscriptions(payload: LicensePayload): LicenseSubscription[] {
+  return payload.subscriptions.filter((s) => s.payingPartyId !== payload.payingParty.id);
 }
+
+/** Every subscription is paid by an organization (and there is at least one). */
+export function isOrganizationManaged(payload: LicensePayload): boolean {
+  return (
+    payload.subscriptions.length > 0 &&
+    organizationPaidSubscriptions(payload).length === payload.subscriptions.length
+  );
+}
+
+/** True when [ski] is one of the license devices. */
+export function licenseListsSki(payload: LicensePayload | null | undefined, ski: string): boolean {
+  const needle = ski.trim();
+  if (!payload || !needle) return false;
+  return payload.devices.some((d) => d.ski === needle);
+}
+
+/** True when [ski] is listed, or no device is bound yet. */
+export function licenseAllowsDevice(payload: LicensePayload, ski: string): boolean {
+  return payload.devices.length === 0 || licenseListsSki(payload, ski);
+}
+
+export type LicenseProcessorOptions = {
+  /** Drops codes this catalog does not know (fail closed). */
+  catalog?: OfferingCatalog;
+  /** Current unix seconds; defaults to the system clock. */
+  clock?: () => number;
+};
 
 /**
- * Keep catalog-known product keys only. Remap JWT serial `product_id` buckets
- * onto `product_name` when the baked catalog lists names (hosts.json).
- * Never duplicate the same bucket under two keys — `resourceInt` would double.
+ * Sums and gates over a verified license. Only live subscriptions count
+ * (status `active` or `trialing`, `validUntil` after now). With a catalog,
+ * unknown plan/offering/resource codes are dropped and offerings whose
+ * `settings.satisfiesOfferings` list a code count toward it in
+ * `offeringCount`, `holds`, `sources` and `expiryFor`. Results follow the
+ * clock on every call.
  */
-function applyCatalogToByProduct(
-  byProduct: Record<string, Record<string, number>>,
-  payload: LicensePayload,
-  catalog: OfferingCatalog,
-): Record<string, Record<string, number>> {
-  const next: Record<string, Record<string, number>> = {};
+export class LicenseProcessor {
+  readonly payload: LicensePayload;
+  readonly catalog?: OfferingCatalog;
+  private readonly clock: () => number;
 
-  for (const [key, bucket] of Object.entries(byProduct)) {
-    if (catalogKnowsProduct(catalog, key)) next[key] = bucket;
+  constructor(payload: LicensePayload, opts: LicenseProcessorOptions = {}) {
+    this.payload = payload;
+    this.catalog = opts.catalog;
+    this.clock = opts.clock ?? currentUnix;
   }
 
-  for (const sub of payload.subscriptions) {
-    const aliases = subscriptionProductAliases(sub);
-    const sourceKey = aliases.find((alias) => byProduct[alias] != null);
-    if (sourceKey == null) continue;
-    const bucket = byProduct[sourceKey];
-    if (bucket == null) continue;
-    for (const alias of aliases) {
-      if (!catalogKnowsProduct(catalog, alias)) continue;
-      if (next[alias] == null) next[alias] = bucket;
-    }
+  get nowUnix(): number {
+    return this.clock();
   }
 
-  return next;
-}
-
-function applyCatalogToProducts(
-  products: NormalizedProducts,
-  payload: LicensePayload,
-  catalog: OfferingCatalog,
-): NormalizedProducts {
-  const knowsFeature = (code: string) =>
-    catalogKnowsAddon(catalog, code) || catalogKnowsOffering(catalog, code);
-
-  const filterFeatures = (features: Record<string, Record<string, number>>) => {
-    const next: Record<string, Record<string, number>> = {};
-    for (const [code, bucket] of Object.entries(features)) {
-      if (knowsFeature(code)) next[code] = bucket;
-    }
-    return next;
-  };
-
-  const next: NormalizedProducts = {};
-  for (const [key, features] of Object.entries(products)) {
-    if (!catalogKnowsProduct(catalog, key)) continue;
-    const filtered = filterFeatures(features);
-    if (Object.keys(filtered).length > 0) next[key] = filtered;
-  }
-  for (const sub of payload.subscriptions) {
-    const aliases = subscriptionProductAliases(sub);
-    const sourceKey = aliases.find((alias) => products[alias] != null);
-    if (sourceKey == null) continue;
-    const filtered = filterFeatures(products[sourceKey] ?? {});
-    if (Object.keys(filtered).length === 0) continue;
-    for (const alias of aliases) {
-      if (!catalogKnowsProduct(catalog, alias)) continue;
-      if (next[alias] == null) next[alias] = filtered;
-    }
-  }
-  return next;
-}
-
-/** Feature-gate helpers: Product → Feature → `{ count, …resources }` (no money). */
-export function licenseEntitlements(
-  payload: LicensePayload,
-  nowUnix: number = Math.floor(Date.now() / 1000),
-  catalog?: OfferingCatalog,
-): LicenseEntitlementsView {
-  let products: NormalizedProducts = {};
-  let byProduct: Record<string, Record<string, number>> = {};
-  const addons = new Set<string>();
-  const offerings = new Set<string>();
-
-  const addResource = (productKey: string, resourceKey: string, amount: number) => {
-    if (!productKey || amount <= 0) return;
-    if (NON_RESOURCE_KEYS.has(resourceKey) || resourceKey === "count") return;
-    const bucket = byProduct[productKey] ?? {};
-    bucket[resourceKey] = (bucket[resourceKey] ?? 0) + amount;
-    byProduct[productKey] = bucket;
-  };
-
-  const addFeature = (
-    productKey: string,
-    featureKey: string,
-    resourceKey: string,
-    amount: number,
-  ) => {
-    if (!productKey || !featureKey || amount <= 0) return;
-    if (resourceKey !== "count" && NON_RESOURCE_KEYS.has(resourceKey)) return;
-    const features = products[productKey] ?? {};
-    const bucket = features[featureKey] ?? {};
-    bucket[resourceKey] = (bucket[resourceKey] ?? 0) + amount;
-    features[featureKey] = bucket;
-    products[productKey] = features;
-  };
-
-  const server = payload.entitlementsJson;
-  let usedServerByProduct = false;
-  let usedServerProducts = false;
-  if (server && payload.payloadVersion >= 3) {
-    const rawProducts = server.products;
-    if (rawProducts && typeof rawProducts === "object" && !Array.isArray(rawProducts)) {
-      for (const [productKey, features] of Object.entries(
-        rawProducts as Record<string, unknown>,
-      )) {
-        if (!features || typeof features !== "object" || Array.isArray(features)) continue;
-        const featureEntries = Object.entries(features as Record<string, unknown>);
-        const nested = featureEntries.some(
-          ([, bucket]) => bucket && typeof bucket === "object" && !Array.isArray(bucket),
-        );
-        if (!nested) continue;
-        usedServerProducts = true;
-        for (const [featureKey, bucket] of featureEntries) {
-          if (!bucket || typeof bucket !== "object" || Array.isArray(bucket)) continue;
-          for (const [resourceKey, value] of Object.entries(bucket as Record<string, unknown>)) {
-            const n = asInt(value);
-            if (n !== undefined && n > 0) addFeature(productKey, featureKey, resourceKey, n);
-          }
-        }
-      }
-    }
-    const rawByProduct = server.by_product ?? server.byProduct;
-    if (rawByProduct && typeof rawByProduct === "object" && !Array.isArray(rawByProduct)) {
-      usedServerByProduct = true;
-      for (const [productKey, resources] of Object.entries(
-        rawByProduct as Record<string, unknown>,
-      )) {
-        if (!resources || typeof resources !== "object" || Array.isArray(resources)) continue;
-        for (const [resourceKey, value] of Object.entries(resources as Record<string, unknown>)) {
-          const n = asInt(value);
-          if (n !== undefined && n > 0) addResource(productKey, resourceKey, n);
-        }
-      }
-    }
-    if (Array.isArray(server.addons)) {
-      for (const a of server.addons) if (typeof a === "string" && a) addons.add(a);
-    }
-    const byOffering = server.by_offering_code ?? server.byOfferingCode;
-    if (byOffering && typeof byOffering === "object") {
-      for (const [code, res] of Object.entries(byOffering as Record<string, unknown>)) {
-        offerings.add(code);
-        if (res && typeof res === "object") {
-          const r = res as Record<string, unknown>;
-          const a = r.addon_code ?? r.addonCode;
-          if (typeof a === "string" && a) addons.add(a);
-        }
-      }
-    }
+  /** Subscriptions counted now, in license order. */
+  liveSubscriptions(): LicenseSubscription[] {
+    const now = this.clock();
+    return this.payload.subscriptions.filter((s) => isSubscriptionLive(s, now));
   }
 
-  for (const s of payload.subscriptions) {
-    if (!isSubscriptionActive(s.subscriptionStatus) || s.validUntilUnix <= nowUnix) continue;
-    if (s.addonCode) addons.add(s.addonCode);
-    for (const o of s.offerings) {
-      offerings.add(o.offeringCode);
-      const a = o.resources.addon_code ?? o.resources.addonCode;
-      if (typeof a === "string" && a) addons.add(a);
+  /** Plan code → Σ quantity over live subscriptions. */
+  plans(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const s of this.liveSubscriptions()) {
+      if (!this.knowsPlan(s.plan.code)) continue;
+      out[s.plan.code] = (out[s.plan.code] ?? 0) + s.quantity;
     }
-
-    const q = Math.max(1, s.quantity || 1);
-    if (s.offerings.length > 0) {
-      for (const o of s.offerings) {
-        const units = Math.max(1, o.units || 1);
-        const multiplier = units * q;
-        const productKey = productGroupKey(o);
-        const feat = featureGroupKey(o);
-        if (!productKey) continue;
-        if (!usedServerProducts) addFeature(productKey, feat, "count", multiplier);
-        for (const [key, value] of Object.entries(o.resources)) {
-          const n = asInt(value);
-          if (n !== undefined && n > 0) {
-            if (!usedServerByProduct) addResource(productKey, key, n * multiplier);
-            if (!usedServerProducts) addFeature(productKey, feat, key, n * multiplier);
-          }
-        }
-      }
-    } else if (s.productName || s.productId) {
-      const productKey = s.productName || s.productId;
-      const feat = s.addonCode?.trim() || productKey;
-      if (!usedServerProducts) addFeature(productKey, feat, "count", q);
-      if (s.maxDevices && s.maxDevices > 0) {
-        if (!usedServerByProduct) addResource(productKey, "max_devices", s.maxDevices * q);
-        if (!usedServerProducts) {
-          addFeature(productKey, feat, "max_devices", s.maxDevices * q);
-        }
-      }
-    }
+    return out;
   }
 
-  if (catalog) {
-    byProduct = applyCatalogToByProduct(byProduct, payload, catalog);
-    products = applyCatalogToProducts(products, payload, catalog);
-    for (const a of [...addons]) {
-      if (!catalogKnowsAddon(catalog, a)) addons.delete(a);
+  /** Offering code → Σ granted units over live subscriptions. */
+  offerings(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const s of this.liveSubscriptions()) {
+      for (const [code, units] of Object.entries(s.offerings)) {
+        if (!this.knowsOffering(code)) continue;
+        out[code] = (out[code] ?? 0) + units;
+      }
     }
-    for (const o of [...offerings]) {
-      if (!catalogKnowsOffering(catalog, o)) offerings.delete(o);
-    }
+    return out;
   }
 
-  const resourceInt = (key: string, defaultValue = 0) => {
-    let total = 0;
-    let found = false;
-    for (const resources of Object.values(byProduct)) {
-      const n = resources[key];
-      if (typeof n === "number") {
-        found = true;
-        total += n;
+  /** Resource key → Σ granted amount over live subscriptions. */
+  resources(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const s of this.liveSubscriptions()) {
+      for (const [key, amount] of Object.entries(s.resources)) {
+        if (!this.knowsResource(key)) continue;
+        out[key] = (out[key] ?? 0) + amount;
       }
     }
-    return found ? total : defaultValue;
-  };
+    return out;
+  }
 
-  const hostSubscriptions = catalog
-    ? payload.subscriptions.filter((sub) => catalogAllowsSubscription(catalog, sub))
-    : payload.subscriptions;
+  /** Units granted for [code] plus units of every offering that satisfies it. */
+  offeringCount(code: string): number {
+    const totals = this.offerings();
+    return this.countingCodes(code).reduce(
+      (sum, c) => sum + (Object.hasOwn(totals, c) ? (totals[c] ?? 0) : 0),
+      0,
+    );
+  }
 
-  return {
-    byProduct,
-    maxDevices: resourceInt("max_devices"),
-    addonCodes: [...addons].sort(),
-    offeringCodes: [...offerings].sort(),
-    subscriptions: hostSubscriptions,
-    normalizedJson: () => ({ products }),
-    hasAddon: (code) => {
-      const needle = code.trim().toLowerCase();
-      for (const a of addons) if (a.toLowerCase() === needle) return true;
-      return false;
-    },
-    hasOffering: (code) => offerings.has(code.trim()),
-    hasProduct: (productId) =>
-      Object.hasOwn(products, productId) || Object.hasOwn(byProduct, productId),
-    resourceForProduct: (productId, resourceKey, defaultValue = 0) =>
-      byProduct[productId]?.[resourceKey] ?? defaultValue,
-    resourceInt,
-    maxDevicesForProduct: (productId, defaultValue = 0) =>
-      byProduct[productId]?.max_devices ?? defaultValue,
-    earliestExpiryUnix: () => {
-      let soonest: number | undefined;
-      for (const s of hostSubscriptions) {
-        if (!isSubscriptionActive(s.subscriptionStatus) || s.validUntilUnix <= nowUnix) continue;
-        if (soonest === undefined || s.validUntilUnix < soonest) soonest = s.validUntilUnix;
-      }
-      return soonest;
-    },
-    allowsDevice: (localSki) => {
-      const needle = localSki.trim();
-      let sawBound = false;
-      for (const s of payload.subscriptions) {
-        if (!isSubscriptionActive(s.subscriptionStatus) || s.validUntilUnix <= nowUnix) continue;
-        if (s.devices.length === 0) continue;
-        sawBound = true;
-        if (s.devices.some((d) => d.ski === needle)) return true;
-      }
-      return !sawBound;
-    },
-  };
+  /** Σ granted amount of resource [key] (0 when none). */
+  resourceAmount(key: string): number {
+    const totals = this.resources();
+    return Object.hasOwn(totals, key) ? (totals[key] ?? 0) : 0;
+  }
+
+  /** A live subscription is on plan [code]. */
+  holdsPlan(code: string): boolean {
+    const totals = this.plans();
+    return Object.hasOwn(totals, code) && (totals[code] ?? 0) > 0;
+  }
+
+  /** At least one unit of offering [code], directly or through a satisfying offering. */
+  holds(code: string): boolean {
+    return this.offeringCount(code) >= 1;
+  }
+
+  /**
+   * Live subscriptions granting [offeringCode] (directly or through a
+   * satisfying offering), in license order. `plan.code` / `plan.isBundle`
+   * tell "through a bundle" from "bought on its own".
+   */
+  sources(offeringCode: string): LicenseSubscription[] {
+    const codes = this.countingCodes(offeringCode);
+    return this.liveSubscriptions().filter((s) =>
+      codes.some(
+        (c) => this.knowsOffering(c) && Object.hasOwn(s.offerings, c) && (s.offerings[c] ?? 0) > 0,
+      ),
+    );
+  }
+
+  /** Latest `validUntilUnix` among `sources(offeringCode)`; null if none. */
+  expiryFor(offeringCode: string): number | null {
+    let latest: number | null = null;
+    for (const s of this.sources(offeringCode)) {
+      if (latest === null || s.validUntilUnix > latest) latest = s.validUntilUnix;
+    }
+    return latest;
+  }
+
+  private countingCodes(code: string): string[] {
+    return [code, ...(this.catalog?.satisfiedBy(code) ?? [])];
+  }
+
+  private knowsPlan(code: string): boolean {
+    return this.catalog?.knowsPlan(code) ?? true;
+  }
+
+  private knowsOffering(code: string): boolean {
+    return this.catalog?.knowsOffering(code) ?? true;
+  }
+
+  private knowsResource(key: string): boolean {
+    return this.catalog?.knowsResource(key) ?? true;
+  }
 }

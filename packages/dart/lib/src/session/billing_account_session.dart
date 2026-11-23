@@ -33,18 +33,12 @@ class BillingAccountSession {
   /// Using party: holds an assigned seat on the org subscription.
   bool get isUsingParty => billingStats?.isUsingParty ?? false;
 
-  /// Paying party owner: token identity matches license paying party identity.
+  /// Paying party owner: the signed-in user's verified email is the license
+  /// paying party's billing email.
   bool get isPayingPartyOwner {
     final payload = licensePayload;
     if (payload == null) return false;
     final party = payload.payingParty;
-    final provider = userProfile.identityProvider;
-    if (provider != null &&
-        provider.isNotEmpty &&
-        party.identityProvider == provider &&
-        party.identitySubject == userProfile.subject) {
-      return true;
-    }
     final email = userProfile.email?.trim().toLowerCase();
     final billingEmail = party.billingEmail.trim().toLowerCase();
     return email != null &&

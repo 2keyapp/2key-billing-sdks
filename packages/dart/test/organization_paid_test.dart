@@ -1,30 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:two_key_dart_sdk/billing_dart_sdk.dart';
 
-BillingTokenPayload _payload(List<Object?> subscriptionPayingParties) =>
-    BillingTokenPayload.fromJson({
-      'payload_version': 3,
-      'exp': 4102444800,
-      'paying_party': {
-        'id': '7',
-        'identity_provider': 'google',
-        'identity_subject': 'sub',
-        'billing_email': 'a@b.com',
-      },
-      'subscriptions': [
-        for (final (i, pp) in subscriptionPayingParties.indexed)
-          {
-            'subscription_id': 's$i',
-            'plan_id': 'p$i',
-            'plan_name': 'Plan $i',
-            'product_id': 'prod',
-            'product_name': 'Scomm',
-            'subscription_status': 'active',
-            'valid_until': 4102444800,
-            if (pp != null) 'paying_party_id': pp,
-          },
-      ],
-    });
+import 'support/license_fixtures.dart';
+
+BillingTokenPayload _payload(List<Object> subscriptionPayingParties) =>
+    BillingTokenPayload.fromJson(
+      licenseClaims(
+        payingPartyId: '7',
+        subscriptions: [
+          for (final (i, pp) in subscriptionPayingParties.indexed)
+            {...subscriptionClaim(id: 's$i'), 'paying_party_id': pp},
+        ],
+      ),
+    );
 
 void main() {
   group('organization-paid subscriptions', () {
@@ -47,9 +35,8 @@ void main() {
       expect(_payload(['9', '12']).isOrganizationManaged, isTrue);
     });
 
-    test('own seats and older payloads are not organization-managed', () {
+    test('own seats and empty licenses are not organization-managed', () {
       expect(_payload(['7']).isOrganizationManaged, isFalse);
-      expect(_payload([null]).isOrganizationManaged, isFalse);
       expect(_payload([]).isOrganizationManaged, isFalse);
     });
   });

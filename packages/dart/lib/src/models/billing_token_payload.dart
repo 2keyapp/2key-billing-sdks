@@ -1,196 +1,183 @@
 import '../catalog/offering_catalog.dart';
-import 'billing_subscription.dart';
+import '../license/license_processor.dart';
 import 'jwt_payload_keys.dart';
-import 'license_entitlements.dart';
+import 'license_subscription.dart';
 import 'paying_party.dart';
 
-/// Default expiry when JWT has no exp claim.
-final DateTime _defaultExpiresAt = DateTime.utc(2099, 12, 31);
-
-/// Decoded billing license token payload from the signed JWT.
-/// Flat shape: payload_version, iss, aud, iat, exp, paying_party, subscriptions[]
-/// (+ entitlements when payload_version >= 3).
+/// Verified license claims (payload version 4).
+///
+/// Holds the raw signed data. Sums and gates live in [LicenseProcessor]
+/// ([processor]); this class does no arithmetic.
 class BillingTokenPayload {
   const BillingTokenPayload({
-    required this.payloadVersion,
-    required this.expiresAt,
     required this.payingParty,
+    required this.usingParty,
     required this.subscriptions,
+    this.devices = const [],
+    this.payloadVersion = supportedPayloadVersion,
     this.issuedAt,
     this.issuer,
     this.audience,
-    this.entitlementsJson,
   });
 
+  /// The only license payload version this SDK reads.
+  static const int supportedPayloadVersion = 4;
+
   final int payloadVersion;
-  final DateTime expiresAt;
   final DateTime? issuedAt;
   final String? issuer;
   final String? audience;
   final PayingParty payingParty;
-  final List<BillingSubscription> subscriptions;
+  final LicenseUsingParty usingParty;
 
-  /// Raw server `entitlements` object when present (payload_version >= 3).
-  final Map<String, dynamic>? entitlementsJson;
+  /// Every device the license covers.
+  final List<LicenseDeviceClaim> devices;
+  final List<LicenseSubscription> subscriptions;
 
-  /// Parses from JWT payload map. Throws [FormatException] if required fields are missing/invalid.
+  /// Parses verified JWT claims. Throws [FormatException] when a required
+  /// field is missing or `payload_version` is not 4.
   factory BillingTokenPayload.fromJson(Map<String, dynamic> json) {
-    final version = parseInt(getKey(json, 'payload_version', 'payloadVersion'));
+    final version = parseInt(json['payload_version']);
     if (version == null) {
-      throw FormatException('payload_version (number) required.');
+      throw const FormatException('payload_version (number) required.');
     }
-    final exp = parseInt(json['exp']);
-    final expiresAt = exp != null
-        ? dateTimeFromUnixSeconds(exp)
-        : _defaultExpiresAt;
-    final payingPartyRaw = getKey(json, 'paying_party', 'payingParty');
-    if (payingPartyRaw is! Map<String, dynamic>) {
-      throw FormatException('paying_party object required.');
+    if (version != supportedPayloadVersion) {
+      throw FormatException(
+        'Unsupported license payload_version $version; this SDK reads '
+        'version $supportedPayloadVersion only. Get a new license from the '
+        'billing portal.',
+      );
     }
-    final payingParty = PayingParty.fromJson(payingPartyRaw);
+    final payingPartyRaw = asJsonObject(json['paying_party']);
+    if (payingPartyRaw == null) {
+      throw const FormatException('paying_party object required.');
+    }
+    final usingPartyRaw = asJsonObject(json['using_party']);
+    if (usingPartyRaw == null) {
+      throw const FormatException('using_party object required.');
+    }
     final subscriptionsRaw = json['subscriptions'];
     if (subscriptionsRaw is! List) {
-      throw FormatException('subscriptions array required.');
+      throw const FormatException('subscriptions array required.');
     }
-    final subscriptions = <BillingSubscription>[];
+    final subscriptions = <LicenseSubscription>[];
     for (var i = 0; i < subscriptionsRaw.length; i++) {
-      final item = subscriptionsRaw[i];
-      if (item is! Map<String, dynamic>) {
+      final item = asJsonObject(subscriptionsRaw[i]);
+      if (item == null) {
         throw FormatException('subscriptions[$i] must be an object.');
       }
-      subscriptions.add(BillingSubscription.fromJson(item));
+      subscriptions.add(LicenseSubscription.fromJson(item));
+    }
+    final devicesRaw = json['devices'];
+    if (devicesRaw is! List) {
+      throw const FormatException('devices array required.');
+    }
+    final devices = <LicenseDeviceClaim>[];
+    for (var i = 0; i < devicesRaw.length; i++) {
+      final item = asJsonObject(devicesRaw[i]);
+      if (item == null) {
+        throw FormatException('devices[$i] must be an object.');
+      }
+      devices.add(LicenseDeviceClaim.fromJson(item));
     }
     final iat = parseInt(json['iat']);
-    final entitlementsRaw = json['entitlements'];
-    Map<String, dynamic>? entitlementsJson;
-    if (entitlementsRaw is Map<String, dynamic>) {
-      entitlementsJson = entitlementsRaw;
-    } else if (entitlementsRaw is Map) {
-      entitlementsJson = Map<String, dynamic>.from(entitlementsRaw);
-    }
+    final iss = json['iss'];
+    final aud = json['aud'];
     return BillingTokenPayload(
       payloadVersion: version,
-      expiresAt: expiresAt,
-      payingParty: payingParty,
-      subscriptions: subscriptions,
+      payingParty: PayingParty.fromJson(payingPartyRaw),
+      usingParty: LicenseUsingParty.fromJson(usingPartyRaw),
+      devices: List.unmodifiable(devices),
+      subscriptions: List.unmodifiable(subscriptions),
       issuedAt: iat != null ? dateTimeFromUnixSeconds(iat) : null,
-      issuer: json['iss'] is String ? json['iss'] as String : null,
-      audience: json['aud'] is String ? json['aud'] as String : null,
-      entitlementsJson: entitlementsJson,
+      issuer: iss is String ? iss : null,
+      audience: aud is String ? aud : null,
     );
   }
 
-  /// One view over several verified device licenses for the same device: billing
-  /// signs one per organization membership (e.g. Personal and a company).
+  /// One view over several verified licenses for the same device (billing
+  /// signs one per organization membership).
   ///
-  /// Subscriptions are combined. The first license's [payingParty] stays
-  /// top-level (billing lists the holder's own first). Server entitlements are
-  /// per license, so the merged view derives gates from the combined
-  /// subscriptions instead.
+  /// Subscriptions are joined in order; a repeated `subscriptionId` keeps the
+  /// first. Devices are joined and deduplicated by SKI. [payingParty],
+  /// [usingParty] and the issuer fields come from the first license.
   factory BillingTokenPayload.merge(List<BillingTokenPayload> payloads) {
     if (payloads.isEmpty) {
       throw ArgumentError('At least one license is required.');
     }
     if (payloads.length == 1) return payloads.single;
     final first = payloads.first;
+    final seenSubscriptions = <String>{};
+    final seenSkis = <String>{};
     return BillingTokenPayload(
       payloadVersion: first.payloadVersion,
-      expiresAt: payloads
-          .map((p) => p.expiresAt)
-          .reduce((a, b) => a.isBefore(b) ? a : b),
       payingParty: first.payingParty,
-      subscriptions: [for (final p in payloads) ...p.subscriptions],
+      usingParty: first.usingParty,
       issuedAt: first.issuedAt,
       issuer: first.issuer,
       audience: first.audience,
+      subscriptions: List.unmodifiable([
+        for (final p in payloads)
+          for (final s in p.subscriptions)
+            if (seenSubscriptions.add(s.subscriptionId)) s,
+      ]),
+      devices: List.unmodifiable([
+        for (final p in payloads)
+          for (final d in p.devices)
+            if (seenSkis.add(d.ski)) d,
+      ]),
     );
   }
 
-  /// Feature-gate view (server entitlements when v3, else derived). JWT-only.
-  LicenseEntitlements get entitlements =>
-      LicenseEntitlements.fromPayload(this);
+  /// Sums and gates over this license. [catalog] drops codes the host does
+  /// not know (fail closed); [clock] defaults to `DateTime.now`.
+  LicenseProcessor processor({
+    OfferingCatalog? catalog,
+    DateTime Function()? clock,
+  }) => LicenseProcessor(this, catalog: catalog, clock: clock);
 
-  /// Feature-gate view intersected with a host [catalog] (fail-closed).
-  LicenseEntitlements entitlementsAgainst(OfferingCatalog? catalog) =>
-      LicenseEntitlements.fromPayload(this, catalog: catalog);
-
-  /// Seats this host may show. [payload.subscriptions] stays the raw JWT.
-  List<BillingSubscription> hostSubscriptions(OfferingCatalog? catalog) =>
-      entitlementsAgainst(catalog).subscriptions;
-
-  /// Convenience alias for [payingParty] (e.g. when migrating from mailbox-based payloads).
-  PayingParty? get firstPayingParty => payingParty;
-
-  /// List of subscription IDs.
+  /// Subscription ids in license order.
   List<String> get subscriptionIds =>
       subscriptions.map((s) => s.subscriptionId).toList();
 
-  /// Billing email from paying party.
+  /// Billing email of the paying party, or null when empty.
   String? get email =>
       payingParty.billingEmail.isNotEmpty ? payingParty.billingEmail : null;
 
-  /// Active subscriptions only (status active or trialing).
-  List<BillingSubscription> get activeSubscriptions =>
-      subscriptions.where((s) => s.isActive).toList();
+  /// Whether the license lists [subscriptionId] (ended or not).
+  bool hasSubscription(String subscriptionId) =>
+      subscriptions.any((s) => s.subscriptionId == subscriptionId);
 
   /// Subscriptions an organization pays for: their paying party is not the
   /// license holder's own (top-level [payingParty]). Hosts use this to hide
   /// buying from people whose seats are managed by an organization.
-  List<BillingSubscription> get organizationPaidSubscriptions => [
-        for (final s in subscriptions)
-          if (s.payingPartyId != null && s.payingPartyId != payingParty.id) s,
-      ];
+  List<LicenseSubscription> get organizationPaidSubscriptions => [
+    for (final s in subscriptions)
+      if (s.payingPartyId != payingParty.id) s,
+  ];
 
-  /// True when every subscription is paid by an organization (and there is at
-  /// least one). False when the holder pays for any of them.
+  /// True when every subscription is paid by an organization (and there is
+  /// at least one).
   bool get isOrganizationManaged =>
       subscriptions.isNotEmpty &&
       organizationPaidSubscriptions.length == subscriptions.length;
 
-  /// Whether this payload has an active subscription with the given subscription ID.
-  bool hasSubscription(String subscriptionId) =>
-      subscriptions.any((s) => s.subscriptionId == subscriptionId);
-
-  /// Whether the payload has any subscription for the given plan (add-on check).
-  bool hasPlan(String planId) => entitlements.hasPlan(planId);
-
-  /// Whether the payload has any subscription for the given product.
-  bool hasProduct(String productId) => entitlements.hasProduct(productId);
-
-  /// Whether the payload has an active subscription for the given add-on code.
-  bool hasAddon(String addonCode) => entitlements.hasAddon(addonCode);
-
-  /// Whether any included subscription `valid_until` is in the past.
-  /// Remaining current seats on the same snapshot must not be used.
-  bool get hasExpiredIncludedSubscription =>
-      subscriptions.any((s) => s.isPeriodEnded);
-
-  /// JWT `exp` if present. License validity is [hasExpiredIncludedSubscription].
-  bool get isExpired => DateTime.now().isAfter(expiresAt);
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is BillingTokenPayload &&
-          runtimeType == other.runtimeType &&
-          payloadVersion == other.payloadVersion &&
-          expiresAt == other.expiresAt &&
-          payingParty == other.payingParty &&
-          _listEquals(subscriptions, other.subscriptions);
-
-  static bool _listEquals<T>(List<T> a, List<T> b) {
-    if (a.length != b.length) return false;
-    for (int i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
+  /// True when the license has subscriptions and every one has ended at
+  /// [now] (default: current time). A license with at least one subscription
+  /// not ended is usable; ended subscriptions are simply not counted.
+  bool allSubscriptionsEnded({DateTime? now}) {
+    final at = now ?? DateTime.now();
+    return subscriptions.isNotEmpty &&
+        subscriptions.every((s) => s.hasEndedAt(at));
   }
 
-  @override
-  int get hashCode => Object.hash(
-        payloadVersion,
-        expiresAt,
-        payingParty,
-        Object.hashAll(subscriptions),
-      );
+  /// True when [ski] is one of the license's [devices].
+  bool listsSki(String ski) {
+    final needle = ski.trim();
+    if (needle.isEmpty) return false;
+    return devices.any((d) => d.ski == needle);
+  }
+
+  /// True when [localSki] is listed, or when no device is bound yet.
+  bool allowsDevice(String localSki) => devices.isEmpty || listsSki(localSki);
 }

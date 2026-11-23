@@ -13,8 +13,8 @@ All `2key_*_sdk` packages and `two-key-core` must pass the shared checklist and 
 7. License sync — `GET /api/v1/license` with Bearer; If-None-Match / 304
 8. Bootstrap — `GET /api/v1/subscriptions/me`
 9. Catalog — `GET /api/v1/plans`
-10. Entitlements read — from license payload (`subscriptions[]`, `addon_code`, …)
-11. Polling / foreground — optional policy (default 6h when entitled)
+10. License processing — v4 payload; sum granted `offerings` / `resources` of live subscriptions (`LicenseProcessor`)
+11. Polling / foreground — optional policy (default 6h while the license has subscriptions)
 12. Portal handoff — paying-party URL
 13. Usage reporting — when API ships
 14. M2M — CLI/node first when API ships
@@ -23,8 +23,10 @@ All `2key_*_sdk` packages and `two-key-core` must pass the shared checklist and 
 
 | Path | Purpose |
 |------|---------|
-| `conformance/fixtures/license_payload_v1.json` | Canonical claim names + sample subscriptions |
-| `conformance/fixtures/license_payload_v3.json` | Offerings license payload |
+| `conformance/fixtures/license_payload_v4.json` | License v4 claim names + sample subscriptions |
+| `conformance/fixtures/license_payload_v4_org.json` | Second license sharing a subscription (merge) |
+| `conformance/fixtures/acme_catalog_export.json` | Host catalog export (`exportVersion` 1) |
+| `conformance/fixtures/license_v4_expected.json` | Expected processor sums per case |
 | `conformance/dp-authz/fixtures.json` | AuthZ authorize / subset / actionCovers vectors |
 
 Rust: `cargo test -p two-key-core` / `dp-rust` in `2key-core-sdk` against the same fixtures.

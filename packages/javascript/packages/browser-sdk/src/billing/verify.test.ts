@@ -17,7 +17,7 @@ if (!globalThis.crypto) {
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturePath = join(
   here,
-  "../../../../../../conformance/fixtures/license_payload_v1.json",
+  "../../../../../../conformance/fixtures/license_payload_v4.json",
 );
 
 function b64url(data: Uint8Array): string {
@@ -59,30 +59,48 @@ test("verifyLicenseJwt accepts valid ES256 token", async () => {
     claims: Record<string, unknown>;
   };
   const now = Math.floor(Date.now() / 1000);
-  const { exp: _omitExp, ...rest } = raw.claims;
-  const claims = { ...rest, iat: now };
+  const claims = { ...raw.claims, iat: now };
   const { pem, jwt } = await generateEs256PemAndSign(claims);
   const payload = await verifyLicenseJwt(jwt, pem, now);
-  assert.equal(payload.payingParty.id, "pp_test_1");
+  assert.equal(payload.payingParty.id, "pp_acme_1");
 });
 
-test("verifyLicenseJwt rejects when any included subscription has expired", async () => {
+test("verifyLicenseJwt accepts a license where only some subscriptions ended", async () => {
   const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as {
     claims: Record<string, unknown>;
   };
   const now = Math.floor(Date.now() / 1000);
-  const { exp: _omitExp, ...rest } = raw.claims;
-  const subscriptions = (rest.subscriptions as Record<string, unknown>[]).map(
-    (s, i) =>
-      i === 0
-        ? { ...s, valid_until: now - 60 }
-        : s,
-  );
-  const claims = { ...rest, iat: now, subscriptions };
-  const { pem, jwt } = await generateEs256PemAndSign(claims);
+  // The fixture already holds one ended subscription (sub_storage_ended).
+  const { pem, jwt } = await generateEs256PemAndSign({ ...raw.claims, iat: now });
+  const payload = await verifyLicenseJwt(jwt, pem, now);
+  assert.equal(payload.subscriptions.length, 5);
+});
+
+test("verifyLicenseJwt rejects when every subscription has ended", async () => {
+  const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as {
+    claims: Record<string, unknown>;
+  };
+  const now = Math.floor(Date.now() / 1000);
+  const subscriptions = (raw.claims.subscriptions as Record<string, unknown>[]).map((s) => ({
+    ...s,
+    valid_until: now - 60,
+  }));
+  const { pem, jwt } = await generateEs256PemAndSign({ ...raw.claims, iat: now, subscriptions });
   await assert.rejects(
     () => verifyLicenseJwt(jwt, pem, now),
     (e: unknown) => e instanceof TwoKeyError && e.code === "license_expired",
+  );
+});
+
+test("verifyLicenseJwt refuses a v3 license", async () => {
+  const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as {
+    claims: Record<string, unknown>;
+  };
+  const now = Math.floor(Date.now() / 1000);
+  const { pem, jwt } = await generateEs256PemAndSign({ ...raw.claims, iat: now, payload_version: 3 });
+  await assert.rejects(
+    () => verifyLicenseJwt(jwt, pem, now),
+    (e: unknown) => e instanceof TwoKeyError && e.code === "license_malformed",
   );
 });
 
@@ -91,8 +109,7 @@ test("verifyLicenseJwt rejects wrong key", async () => {
     claims: Record<string, unknown>;
   };
   const now = Math.floor(Date.now() / 1000);
-  const { exp: _omitExp, ...rest } = raw.claims;
-  const claims = { ...rest, iat: now };
+  const claims = { ...raw.claims, iat: now };
   const { jwt } = await generateEs256PemAndSign(claims);
   const other = await generateEs256PemAndSign(claims);
   await assert.rejects(

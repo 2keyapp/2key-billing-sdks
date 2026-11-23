@@ -13,9 +13,9 @@
 |------------|-----------------------------------|------------|----------|
 | **Generate DeviceID** | Create and persist a local license-device identity (Ed25519, SKI) | `LicenseDeviceKeystore.ensureForAccount` | `createBillingClient().ensureDeviceId()` / `LicenseDeviceKeystore` |
 | **Populate signed license** | Restore / paste / verify the signed JSON snapshot (compact JWS transport) | `BillingSession` + paste; default `BillingMode.offline` | `restore()` / `pasteLicense()` / `exportDevicePaste()` |
-| **Answer product gates** | `hasProduct` / `hasOffering` / `hasAddon` / resource quotas | `LicenseEntitlements` (+ optional `OfferingCatalog`) | `licenseEntitlements(..., catalog)` / `billing.entitlements()` |
+| **Answer product gates** | `holds` / `offeringCount` / `resourceAmount` / `expiryFor` over license v4 | `BillingSdk.licenseProcessor()` (+ optional `OfferingCatalog`) | `billing.licenseProcessor()` / `new LicenseProcessor(payload, { catalog })` |
 
-Outlook (and every other JS app) must go through `@2key/browser-sdk` for those three. The add-in must not parse JWTs or invent entitlement math.
+Outlook (and every other JS app) must go through `@2key/browser-sdk` for those three. The add-in must not parse JWTs or add up subscriptions itself.
 
 **AuthZ / Rust:** Delegate Permissions, capability algebra, and embedding `two-key-core` (WASM or otherwise) are **not an SComm Outlook use-case for now**. Do not block the add-in on that. Keep AuthZ in the JS SDK for other tenants; Outlook only needs the billing/license/device surface above.
 
@@ -32,42 +32,39 @@ Same OpenAPI, same conformance fixtures, same gate names. Different language wra
 
 ## 3. Commercial catalog (static offerings)
 
-At **configure**, the host passes the products and offerings **this binary knows how to gate** (from **this tenant’s** `hosts.json`). At **runtime**, the signed license says which of those the user has. The SDK intersection is generic: it never hard-codes tenant names, host keys, or SKUs.
+At **configure**, the host passes the tenant's **catalog export** (`billing-seed export`, `exportVersion` 1) narrowed to this host with `OfferingCatalog.forHost`. At **runtime**, the signed license (payload v4) says which plans, offerings and resources the user holds; billing already multiplied the amounts. The SDK never hard-codes tenant names, host keys, or SKUs.
 
 ```
-static catalog (build)  ∩  verified signed snapshot (runtime)  →  gates + quotas
+host catalog export (build)  +  verified license v4 (runtime)  →  LicenseProcessor sums
 ```
 
 `GET /api/v1/plans` is shop/CTA only — never the source of what the app enforces.
 
-Do **not** use `@2key/catalog-scomm` for Outlook. That seed is Scomm Workflows (channels / FSM). Bake this tenant’s `hosts.json` and call `catalogForHost(hosts, "office")`. Outlook must **not** list `linux`.
+Copy the catalog export at **build time**. Do not fetch it when the add-in starts. The host rule for `office` keeps only offerings with the `office` surface, so desktop-only offerings never show in Outlook.
 
-Copy `hosts.json` from the tenant catalog seed at **build time** (CI checkout or `curl` of the committed file). Do not fetch it when the add-in starts.
-
-### Target host API (after parity)
+### Target host API
 
 ```ts
-import { catalogForHost, createBillingClient } from "@2key/browser-sdk";
-import hosts from "./hosts.json";
+import { createBillingClient, OfferingCatalog } from "@2key/browser-sdk";
+import catalogExport from "./catalog-export.json";
 
-const catalog = catalogForHost(hosts, "office");
+const catalog = OfferingCatalog.fromJson(catalogExport).forHost("office");
 const billing = createBillingClient({
   apiBaseUrl,
   publicKeyPem,
-  storagePrefix: "scomm-office",
+  storagePrefix: "office-addin",
   catalog,
 });
 
 const deviceJson = await billing.exportDevicePaste({ friendlyName: "Outlook" });
 await billing.restore();                       // verify cached signed snapshot
-await billing.pasteLicense(snapshotFromPortal);
-const snapshot = billing.normalizedEntitlements();
-if ((snapshot.products?.Scomm?.pgp?.count ?? 0) < 1) { /* PGP locked */ }
-if ((snapshot.products?.Scomm?.ai_assistant?.count ?? 0) >= 1) { /* BYOAI */ }
-const seats = billing.hostSubscriptions(); // never restore() / payload.subscriptions
+await billing.pasteLicense(snapshotFromPortal); // one license per line; merged
+const license = billing.licenseProcessor();
+if (!license.holds("pgp")) { /* PGP locked */ }
+if (license.holds("ai_assistant")) { /* BYOAI */ }
 ```
 
-Unknown JWT offerings are ignored. Catalog offerings missing from the JWT fail closed. License JWT never contains prices. Seat UI must use `entitlements().subscriptions` / `hostSubscriptions()` so Office never lists `linux`.
+Codes the catalog does not know are dropped (fail closed). License never contains prices; shop prices come from `catalog.plans[code].pricings`.
 
 ## 4. SDK work before Office (`packages/javascript/packages/browser-sdk`)
 
@@ -75,7 +72,7 @@ Match Dart. Do not invent a Dart-shaped facade (`BillingSdk` statics); use the s
 
 1. **DeviceID** — `ensureDeviceId` / `exportDevicePaste()` (`friendlyName` + `publicJwk` only). Portal bind is `POST /api/v1/license/devices` (portal only). Parity with `LicenseDeviceKeystore`.
 2. **Signed snapshot** — restore, ES256 verify without JWT `exp`, paste-token. `syncLicense` / poll stay compiled but do not call GET by default.
-3. **Gates** — `configure({ catalog })` so `hasProduct` / `hasOffering` / `hasAddon` / `resourceForProduct` are fail-closed against the static list. Conformance: `license_payload_v3.json`.
+3. **Gates** — `configure({ catalog })` so `licenseProcessor()` drops codes the host catalog does not know. Conformance: `license_payload_v4.json` + `license_v4_expected.json`.
 4. **AuthN** — Better Auth stays on billing + portal. Outlook must **not** use it to fetch a license. Outlook WebViews cannot rely on third-party cookies.
 
 Defer: DP `authorize()`, machine mTLS, embedding Rust AuthZ.
@@ -86,7 +83,7 @@ One change, no shim:
 
 1. Pin `@2key/browser-sdk`.
 2. Rewrite `AccountBillingPanel` onto DeviceID + license sync + gates.
-3. Point `@scomm-office/byoai` at `normalizedEntitlements().products.Scomm.ai_assistant.count >= 1`.
+3. Point the BYOAI gate at `billing.licenseProcessor().holds("ai_assistant")`.
 4. **Delete** `packages/billing`.
 5. CI-forbid `better-auth` and local JWT parsers.
 6. Rewrite OpenSpec `006-billing-auth-js`: host consumes the JS SDK; do not port Dart.
@@ -103,11 +100,11 @@ IDR stays `@idrto/idr_browser_sdk`. Billing only gates it.
 ## 6. Sequence
 
 ```
-1. configure (origin, PEM, storagePrefix, static catalog)
+1. configure (origin, PEM, storagePrefix, host catalog export)
 2. ensureDeviceId + exportDevicePaste (friendlyName + publicJwk)
 3. restore cached signed snapshot → paint gates immediately
 4. If unbound: user pastes JSON in portal Settings → Devices, copies signed snapshot back
-5. pasteLicense → entitlements vs catalog
+5. pasteLicense → licenseProcessor() with the host catalog
 6. locked features → Settings billing portal URL (prices stay on the portal)
 ```
 
@@ -119,9 +116,9 @@ Do **not** call `GET /api/v1/license` or in-add-in Better Auth for licensing. X.
 
 - [x] License DeviceID generate/persist + `POST /api/v1/license/devices`
 - [x] Session: restore, sync, paste, poll; populate signed license key
-- [x] `configure({ catalog })` + fail-closed `hasProduct` / `hasOffering` / `hasAddon`
+- [x] `configure({ catalog })` + fail-closed `licenseProcessor()` (license v4)
 - [x] Email/password + provider discovery AuthN
-- [x] Shared fixtures vs Dart (`license_payload_v3.json`)
+- [x] Shared fixtures vs Dart (`license_payload_v4.json`, `license_v4_expected.json`)
 
 ### B — `scomm-ai/office`
 
@@ -160,26 +157,17 @@ Until this is named, `VITE_BILLING_ORIGIN` stays an env var.
 
 ### Same shop SKUs as secMail, or a new Outlook product?
 
-**Resolved (billing catalog split):** keep **one Scomm product** and **one identity-wide JWT**. Do not create a dedicated Office product. Hosts differ by the baked `hosts.json` slice.
+**Resolved (billing catalog split):** keep one product and one identity-wide license. Hosts differ by the catalog export's host rules (`hosts.<key>.surfaces`).
 
-- Same price + both surfaces → **one** `addon_code` (`pqc`, `ai_assistant`, `scomm_connector`).
-- Different price or applicability → **split** (`pgp` is Office classical only; Email classical is ungated; `linux` is Email/Linux only).
+- Same price + both surfaces → one offering code listed on both surfaces.
+- Different price or applicability → separate offering codes.
 
-Gate with `catalog ∩ JWT`. `GET /api/v1/plans?surface=office` is shop/CTA only.
+`GET /api/v1/plans?surface=office` is shop/CTA only.
 
 ```ts
-import { catalogForHost } from "@2key/browser-sdk";
-import hosts from "./hosts.json";
-
-/** Codes this add-in knows how to gate. Product identity is the catalog name. */
-export const SCOMM_OFFICE_CATALOG = catalogForHost(hosts, "office");
-
-if (!e.hasProduct("Scomm")) { /* locked */ }
-if (e.hasAddon("pgp") || e.hasOffering("pgp")) { /* Outlook OpenPGP ECC — classical */ }
-// hasAddon("pqc") is catalog-ready only; do not show a PQC buy CTA until a PQC engine ships.
+const license = billing.licenseProcessor(); // catalog narrowed to "office"
+if (license.holds("pgp")) { /* Outlook OpenPGP ECC — classical */ }
 ```
-
-Never list `linux` or `accent_color` in the Office catalog (`hosts.office` already omits them). SDK gate API is unchanged.
 
 ### What license check runs before IDR (local AI)?
 
@@ -189,7 +177,7 @@ IDR is a third-party tunnel (`idr.to`). Billing only answers “is this user all
 - A separate IDR offering/seat, or
 - Both (assistant add-on **and** an IDR package).
 
-The add-in then calls `hasAddon("ai_assistant")` and/or `hasOffering("idr_personal_bundle")` before showing the IDR panel.
+The add-in then calls `license.holds("ai_assistant")` and/or `license.holds("idr_personal_bundle")` before showing the IDR panel.
 
 ## 10. SDK repo layout (this repo)
 

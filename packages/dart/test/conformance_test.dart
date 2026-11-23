@@ -1,12 +1,9 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:two_key_dart_sdk/two_key_dart_sdk.dart';
 
-void main() {
-  final fixtureFile = File('../../conformance/fixtures/license_payload_v1.json');
+import 'support/license_fixtures.dart';
 
+void main() {
   test('normalizeBillingApiBaseUrl strips /api/v1', () {
     expect(
       normalizeBillingApiBaseUrl('https://billing.example.com/api/v1/'),
@@ -14,18 +11,44 @@ void main() {
     );
   });
 
-  test('fixture claims parse', () {
-    final raw =
-        jsonDecode(fixtureFile.readAsStringSync()) as Map<String, dynamic>;
-    final claims = raw['claims'] as Map<String, dynamic>;
-    final payload = BillingTokenPayload.fromJson(claims);
-    expect(payload.payloadVersion, 1);
-    expect(payload.payingParty.id, 'pp_test_1');
-    expect(payload.subscriptions.length, 2);
-    expect(
-      payload.subscriptions.any((s) => s.addonCode == 'ai_assistant'),
-      isTrue,
+  test('v4 fixture claims parse', () {
+    final payload = BillingTokenPayload.fromJson(
+      fixtureClaims('license_payload_v4.json'),
     );
+    expect(payload.payloadVersion, 4);
+    expect(payload.payingParty.id, 'pp_acme_1');
+    expect(payload.payingParty.organizationName, 'Acme Personal');
+    expect(payload.usingParty.identitySubject, 'user-1');
+    expect(payload.usingParty.memberId, 'member-1');
+    expect(payload.devices.map((d) => d.ski), ['ski-laptop', 'ski-office']);
+    expect(payload.devices.first.friendlyName, 'Laptop');
+    expect(payload.subscriptions.length, 5);
+    final bundle = payload.subscriptions[1];
+    expect(bundle.product.code, 'acme');
+    expect(bundle.plan.code, 'pro_bundle');
+    expect(bundle.plan.isBundle, isTrue);
+    expect(bundle.quantity, 2);
+    expect(bundle.billingInterval, 'annual');
+    expect(bundle.offerings, {'base': 2, 'storage': 4});
+    expect(bundle.resources, {'disk_space_gb': 40});
+    expect(bundle.validUntil, DateTime.utc(2096, 10, 2, 7, 6, 40));
+  });
+
+  test('payload versions other than 4 are refused', () {
+    for (final version in [1, 3, 5]) {
+      final claims = fixtureClaims('license_payload_v4.json')
+        ..['payload_version'] = version;
+      expect(
+        () => BillingTokenPayload.fromJson(claims),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('payload_version $version'),
+          ),
+        ),
+      );
+    }
   });
 
   test('config requires non-empty storagePrefix for session stores', () {

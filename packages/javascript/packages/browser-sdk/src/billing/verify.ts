@@ -1,5 +1,11 @@
 import { TwoKeyError } from "./errors.js";
-import { parseLicenseClaims, type LicensePayload } from "./license.js";
+import {
+  allSubscriptionsEnded,
+  mergeLicenses,
+  parseLicenseClaims,
+  splitLicenses,
+  type LicensePayload,
+} from "./license.js";
 
 function b64urlToBytes(input: string): Uint8Array<ArrayBuffer> {
   const pad = "=".repeat((4 - (input.length % 4)) % 4);
@@ -119,11 +125,30 @@ export async function verifyLicenseJwt(
   }
 
   const payload = parseLicenseClaims(claims);
-  if (payload.subscriptions.some((s) => s.validUntilUnix <= nowUnixSeconds)) {
+  if (allSubscriptionsEnded(payload, nowUnixSeconds)) {
     throw new TwoKeyError(
       "license_expired",
-      "A subscription on this license has expired. Get a new license from the billing portal.",
+      "Every subscription on this license has ended. Get a new license from the billing portal.",
     );
   }
   return payload;
+}
+
+/**
+ * Verify every license in [text] (one signed license per line, see
+ * `splitLicenses`) and return their merged view (`mergeLicenses`). Fails if
+ * any one fails.
+ */
+export async function verifyLicenseJwts(
+  text: string,
+  publicKeyPem: string,
+  nowUnixSeconds: number = Math.floor(Date.now() / 1000),
+): Promise<LicensePayload> {
+  const tokens = splitLicenses(text);
+  if (tokens.length <= 1) return verifyLicenseJwt(text, publicKeyPem, nowUnixSeconds);
+  const payloads: LicensePayload[] = [];
+  for (const token of tokens) {
+    payloads.push(await verifyLicenseJwt(token, publicKeyPem, nowUnixSeconds));
+  }
+  return mergeLicenses(payloads);
 }

@@ -39,7 +39,7 @@ Server must allow the SPA origin in Better Auth trusted origins / CORS.
 | Storage | Secure storage port (Keychain / Keystore / DPAPI / Flutter secure storage) namespaced by `storage_prefix` |
 | CLI | Device code / loopback / pasted token; OS keyring |
 | License | Offline: ES256 verify of a portal-issued signed snapshot (no JWT `exp`). Online GET sync is disabled. Canonical bind UI: SPA `{portal}/devices`; apps open signed device links at `{billing}/link`, which finish at `{portal}/link/<id>`. |
-| Device bind | Per-seat `maxDevices` from plan `features_json`; SComm Connect = 5. At limit require `replaceSki`. Snapshot includes `devices[].ski` + `max_devices` |
+| Device bind | Device allowance is billing-only (`settings.maxDevices` on the base offering). At limit require `replaceSki`. Snapshot (license v4) lists top-level `devices[].ski`; no device allowance in the license |
 | BillingMode | Dart `BillingSession.mode` defaults to `offline` (blocks license HTTP). `online` stays compiled. |
 
 OAuth / PKCE / loopback stay in the host + auth adapter — **not** in `two-key-core`.

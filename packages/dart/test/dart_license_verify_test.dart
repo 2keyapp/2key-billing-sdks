@@ -4,6 +4,8 @@ import 'package:two_key_dart_sdk/src/keys/default_public_key.dart';
 import 'package:two_key_dart_sdk/src/license/dart_license_verify.dart';
 import 'package:two_key_dart_sdk/two_key_dart_sdk.dart';
 
+import 'support/license_fixtures.dart';
+
 // Matches lib/src/keys/default_public_key.dart (ES256)
 const _ecPrivKeyPem = '''
 -----BEGIN PRIVATE KEY-----
@@ -12,35 +14,21 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgK/simzQCmAKvxHnO
 DcI/h/+lbVcG6QaSXALyCF6lcToJ8+hbIYYbxzle8zsSlDJmrlVpZ5qd
 -----END PRIVATE KEY-----''';
 
-String _token({int? validUntilUnix, bool includeExp = false}) {
+String _token({List<int>? validUntils}) {
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  final validUntil = validUntilUnix ?? now + const Duration(days: 30).inSeconds;
-  final claims = <String, dynamic>{
-    'payload_version': 1,
-    'iss': 'https://billing.example.com',
-    'aud': 'billing',
-    'iat': now,
-    'paying_party': {
-      'id': 'party_456',
-      'sso_id': 'sso_abc',
-      'billing_email': 'billing@example.com',
-      'organization_name': 'Acme Inc',
-    },
-    'subscriptions': [
-      {
-        'subscription_id': 'sub_canon_1',
-        'plan_id': 'plan_premium',
-        'product_id': 'prod_1',
-        'plan_name': 'Premium',
-        'product_name': 'Product One',
-        'subscription_status': 'active',
-        'valid_until': validUntil,
-      },
+  final ends = validUntils ?? [now + const Duration(days: 30).inSeconds];
+  final claims = licenseClaims(
+    payingPartyId: 'party_456',
+    iat: now,
+    subscriptions: [
+      for (final (i, end) in ends.indexed)
+        subscriptionClaim(
+          id: 'sub_$i',
+          payingPartyId: 'party_456',
+          validUntil: end,
+        ),
     ],
-  };
-  if (includeExp) {
-    claims['exp'] = now + const Duration(hours: 1).inSeconds;
-  }
+  );
   return JWT(
     claims,
   ).sign(ECPrivateKey(_ecPrivKeyPem), algorithm: JWTAlgorithm.ES256);
@@ -100,16 +88,43 @@ GahkXZM4YU68XGhQmfCLONC58SfzB9gINYdQRtxcg0LHVfTUcdp/Wqt9rw==
     expect(result, isA<VerifySuccess>());
   });
 
-  test('Dart path rejects when any included subscription has expired', () {
+  test('Dart path accepts a license where only some subscriptions ended', () {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final result = verifyLicenseJwtDart(
+      jwt: _token(validUntils: [now - 60, now + 3600]),
+      publicKeyPem: defaultPublicKeyPem,
+    );
+    expect(result, isA<VerifySuccess>());
+    final payload = (result as VerifySuccess).payload;
+    expect(payload.processor().plans(), {'base': 1});
+  });
+
+  test('Dart path rejects when every subscription has ended', () {
     final past = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 60;
     final result = verifyLicenseJwtDart(
-      jwt: _token(validUntilUnix: past),
+      jwt: _token(validUntils: [past, past - 10]),
       publicKeyPem: defaultPublicKeyPem,
     );
     expect(result, isA<VerifyFailure>());
     expect(
       (result as VerifyFailure).error.reason,
       BillingTokenErrorReason.expired,
+    );
+  });
+
+  test('Dart path refuses a v3 license as missing claims', () {
+    final claims = licenseClaims()..['payload_version'] = 3;
+    final jwt = JWT(
+      claims,
+    ).sign(ECPrivateKey(_ecPrivKeyPem), algorithm: JWTAlgorithm.ES256);
+    final result = verifyLicenseJwtDart(
+      jwt: jwt,
+      publicKeyPem: defaultPublicKeyPem,
+    );
+    expect(result, isA<VerifyFailure>());
+    expect(
+      (result as VerifyFailure).error.reason,
+      BillingTokenErrorReason.missingClaims,
     );
   });
 }

@@ -1,7 +1,5 @@
-/// Key lookup for JWT payload parsing (snake_case or camelCase).
-
-dynamic getKey(Map<String, dynamic> m, String snake, String camel) =>
-    m[snake] ?? m[camel];
+/// Helpers for reading license JWT claims (snake_case, as signed by billing).
+library;
 
 int? parseInt(dynamic v) {
   if (v is int) return v;
@@ -9,5 +7,21 @@ int? parseInt(dynamic v) {
   return null;
 }
 
+/// A non-empty id as a string. Billing ids may arrive as strings or numbers.
+String? idString(dynamic v) {
+  if (v is String) {
+    final t = v.trim();
+    return t.isEmpty ? null : t;
+  }
+  if (v is num) return v.toString();
+  return null;
+}
+
 DateTime dateTimeFromUnixSeconds(int seconds) =>
     DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+
+Map<String, dynamic>? asJsonObject(Object? v) {
+  if (v is Map<String, dynamic>) return v;
+  if (v is Map) return Map<String, dynamic>.from(v);
+  return null;
+}

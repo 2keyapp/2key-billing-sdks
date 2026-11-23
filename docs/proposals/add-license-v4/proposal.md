@@ -60,12 +60,12 @@ adds the rest together. Greenfield: v1 and v3 parsing are removed.
 
 ## Tasks
 
-- [ ] 1. Dart model: `LicenseSubscription`, `BillingTokenPayload` v4 parse (reject other versions)
-- [ ] 2. Dart `LicenseProcessor` and `merge()`
-- [ ] 3. Delete v3 classes and `BillingSdk` entitlement helpers
-- [ ] 4. `OfferingCatalog` from the export format
-- [ ] 5. JS `parseLicenseClaims` v4 and `LicenseProcessor`; delete v3 view
-- [ ] 6. Conformance fixtures and expected sums; Dart and JS tests against them:
+- [x] 1. Dart model: `LicenseSubscription`, `BillingTokenPayload` v4 parse (reject other versions)
+- [x] 2. Dart `LicenseProcessor` and `merge()`
+- [x] 3. Delete v3 classes and `BillingSdk` entitlement helpers
+- [x] 4. `OfferingCatalog` from the export format
+- [x] 5. JS `parseLicenseClaims` v4 and `LicenseProcessor`; delete v3 view
+- [x] 6. Conformance fixtures and expected sums; Dart and JS tests against them:
       direct plan ×3, bundle ×2, both together, ended subscription, two pasted
       licenses with a repeated subscription, unknown code with a host catalog
-- [ ] 7. Neutral fixture names and comments
+- [x] 7. Neutral fixture names and comments

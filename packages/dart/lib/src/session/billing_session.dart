@@ -12,7 +12,7 @@ import '../models/billing_token_payload.dart';
 import '../billing_sdk.dart';
 import 'billing_account_session.dart';
 import 'billing_session_store.dart';
-import 'license_entitlements.dart';
+import 'license_poll.dart';
 
 sealed class SessionSyncOutcome {
   const SessionSyncOutcome();
@@ -396,7 +396,7 @@ class BillingSession {
 
   Future<void> _pollTick(String accountKey) async {
     if (_pollInFlight) return;
-    if (!shouldPollLicenseEntitlements(_cachedSession)) {
+    if (!shouldPollLicense(_cachedSession)) {
       await _reconcileLicensePolling(accountKey);
       return;
     }
@@ -411,7 +411,7 @@ class BillingSession {
   Future<void> _reconcileLicensePolling(String accountKey) async {
     final key = _pollingAccountKey ?? accountKey;
     if (_mode == BillingMode.offline ||
-        !shouldPollLicenseEntitlements(_cachedSession)) {
+        !shouldPollLicense(_cachedSession)) {
       _pollTimer?.cancel();
       _pollTimer = null;
       return;

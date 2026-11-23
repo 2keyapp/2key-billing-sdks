@@ -20,7 +20,7 @@ jobs:
           test -f core-binaries.lock.json
           test -f docs/cli.md
           test -f openapi/2key-billing.yaml
-          test -f conformance/fixtures/license_payload_v3.json
+          test -f conformance/fixtures/license_payload_v4.json
           test -f conformance/dp-authz/fixtures.json
           test ! -e Cargo.toml
           test ! -d crates/billing_http

@@ -3,8 +3,7 @@ import 'dart:typed_data';
 /// Crypto the SDK needs, supplied by the host app.
 ///
 /// The SDK ships no crypto implementation. The host installs one backed by a
-/// single library (the Scomm app uses OpenSSL) before any license or device
-/// call.
+/// single library (for example OpenSSL) before any license or device call.
 abstract interface class BillingCryptoProvider {
   Uint8List sha256(List<int> data);
 
@@ -32,6 +31,9 @@ abstract interface class BillingCryptoProvider {
       (throw StateError(
         'BillingCryptoProvider.install must run before using the billing SDK.',
       ));
+
+  /// True once a provider has been installed.
+  static bool get isInstalled => _installed != null;
 
   /// Test hook.
   static void resetForTesting() => _installed = null;

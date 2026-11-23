@@ -4,10 +4,121 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { normalizeApiBaseUrl } from "./config.ts";
-import { licenseEntitlements, parseLicenseClaims } from "./license.ts";
-import { catalogForHost } from "./offering-catalog.ts";
+import { TwoKeyError } from "./errors.ts";
+import {
+  LicenseProcessor,
+  allSubscriptionsEnded,
+  isOrganizationManaged,
+  licenseAllowsDevice,
+  licenseListsSki,
+  mergeLicenses,
+  organizationPaidSubscriptions,
+  parseLicenseClaims,
+  splitLicenses,
+  type LicensePayload,
+} from "./license.ts";
+import { OfferingCatalog } from "./offering-catalog.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const fixtures = join(here, "../../../../../../conformance/fixtures");
+
+function readFixture<T = Record<string, unknown>>(name: string): T {
+  return JSON.parse(readFileSync(join(fixtures, name), "utf8")) as T;
+}
+
+function fixtureClaims(name: string): Record<string, unknown> {
+  return readFixture<{ claims: Record<string, unknown> }>(name).claims;
+}
+
+type ExpectedCase = {
+  name: string;
+  licenses: { file: string; subscriptions?: string[] }[];
+  catalog: { host: string | null } | null;
+  expected: {
+    plans: Record<string, number>;
+    offerings: Record<string, number>;
+    resources: Record<string, number>;
+    offeringCount: Record<string, number>;
+    resourceAmount: Record<string, number>;
+    holdsPlan: Record<string, boolean>;
+    holds: Record<string, boolean>;
+    sources: Record<string, string[]>;
+    expiry: Record<string, number | null>;
+    allSubscriptionsEnded: boolean;
+    subscriptionIds?: string[];
+    deviceSkis?: string[];
+    payingPartyId?: string;
+  };
+};
+
+const expectedDoc = readFixture<{ now: number; catalogFile: string; cases: ExpectedCase[] }>(
+  "license_v4_expected.json",
+);
+const catalog = OfferingCatalog.parse(
+  readFileSync(join(fixtures, expectedDoc.catalogFile), "utf8"),
+);
+
+function caseLicense(spec: { file: string; subscriptions?: string[] }): LicensePayload {
+  const claims = structuredClone(fixtureClaims(spec.file));
+  if (spec.subscriptions) {
+    const only = spec.subscriptions;
+    claims.subscriptions = (claims.subscriptions as { subscription_id: string }[]).filter((s) =>
+      only.includes(s.subscription_id),
+    );
+  }
+  return parseLicenseClaims(claims);
+}
+
+for (const c of expectedDoc.cases) {
+  test(`license v4 conformance: ${c.name}`, () => {
+    const payload = mergeLicenses(c.licenses.map(caseLicense));
+    const host = c.catalog?.host;
+    const processor = new LicenseProcessor(payload, {
+      catalog: c.catalog == null ? undefined : host ? catalog.forHost(host) : catalog,
+      clock: () => expectedDoc.now,
+    });
+    const e = c.expected;
+    assert.deepEqual(processor.plans(), e.plans);
+    assert.deepEqual(processor.offerings(), e.offerings);
+    assert.deepEqual(processor.resources(), e.resources);
+    for (const [code, n] of Object.entries(e.offeringCount)) {
+      assert.equal(processor.offeringCount(code), n, `offeringCount ${code}`);
+    }
+    for (const [key, n] of Object.entries(e.resourceAmount)) {
+      assert.equal(processor.resourceAmount(key), n, `resourceAmount ${key}`);
+    }
+    for (const [code, v] of Object.entries(e.holdsPlan)) {
+      assert.equal(processor.holdsPlan(code), v, `holdsPlan ${code}`);
+    }
+    for (const [code, v] of Object.entries(e.holds)) {
+      assert.equal(processor.holds(code), v, `holds ${code}`);
+    }
+    for (const [code, ids] of Object.entries(e.sources)) {
+      assert.deepEqual(
+        processor.sources(code).map((s) => s.subscriptionId),
+        ids,
+        `sources ${code}`,
+      );
+    }
+    for (const [code, unix] of Object.entries(e.expiry)) {
+      assert.equal(processor.expiryFor(code), unix, `expiryFor ${code}`);
+    }
+    assert.equal(allSubscriptionsEnded(payload, expectedDoc.now), e.allSubscriptionsEnded);
+    if (e.subscriptionIds) {
+      assert.deepEqual(
+        payload.subscriptions.map((s) => s.subscriptionId),
+        e.subscriptionIds,
+      );
+    }
+    if (e.deviceSkis) {
+      assert.deepEqual(
+        payload.devices.map((d) => d.ski),
+        e.deviceSkis,
+      );
+    }
+    if (e.payingPartyId) assert.equal(payload.payingParty.id, e.payingPartyId);
+  });
+}
 
 test("normalizeApiBaseUrl strips /api/v1", () => {
   assert.equal(
@@ -16,282 +127,79 @@ test("normalizeApiBaseUrl strips /api/v1", () => {
   );
 });
 
-test("fixture claims parse v1 (conformance)", () => {
-  const fixturePath = join(
-    here,
-    "../../../../../../conformance/fixtures/license_payload_v1.json",
+test("v4 fixture claims parse", () => {
+  const payload = parseLicenseClaims(fixtureClaims("license_payload_v4.json"));
+  assert.equal(payload.payloadVersion, 4);
+  assert.equal(payload.payingParty.id, "pp_acme_1");
+  assert.equal(payload.payingParty.organizationName, "Acme Personal");
+  assert.equal(payload.usingParty.identitySubject, "user-1");
+  assert.equal(payload.usingParty.memberId, "member-1");
+  assert.deepEqual(
+    payload.devices.map((d) => d.ski),
+    ["ski-laptop", "ski-office"],
   );
-  const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as {
-    claims: unknown;
-  };
-  const payload = parseLicenseClaims(raw.claims);
-  assert.equal(payload.payloadVersion, 1);
-  assert.equal(payload.payingParty.id, "pp_test_1");
-  assert.equal(payload.subscriptions.length, 2);
-  assert.ok(payload.subscriptions.some((s) => s.addonCode === "ai_assistant"));
+  assert.equal(payload.devices[0]?.friendlyName, "Laptop");
+  assert.equal(payload.subscriptions.length, 5);
+  const bundle = payload.subscriptions[1]!;
+  assert.deepEqual(bundle.product, { code: "acme", name: "Acme" });
+  assert.deepEqual(bundle.plan, { code: "pro_bundle", name: "Pro Bundle", isBundle: true });
+  assert.equal(bundle.quantity, 2);
+  assert.equal(bundle.billingInterval, "annual");
+  assert.deepEqual(bundle.offerings, { base: 2, storage: 4 });
+  assert.deepEqual(bundle.resources, { disk_space_gb: 40 });
+  assert.equal(bundle.validUntilUnix, 4000000000);
 });
 
-test("fixture claims parse v3 entitlements (conformance)", () => {
-  const fixturePath = join(
-    here,
-    "../../../../../../conformance/fixtures/license_payload_v3.json",
-  );
-  const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as {
-    claims: unknown;
-  };
-  const payload = parseLicenseClaims(raw.claims);
-  assert.equal(payload.payloadVersion, 3);
-  assert.equal(payload.subscriptions[0]?.quantity, 2);
-  const e = licenseEntitlements(payload, 1_700_000_000);
-  assert.equal(e.maxDevices, 10);
-  assert.equal(e.hasAddon("scomm_connector"), true);
-  assert.equal(e.hasOffering("scomm_connector_5"), true);
-  assert.ok(e.addonCodes.includes("scomm_connector"));
-  assert.ok(e.offeringCodes.includes("scomm_connector_5"));
-  assert.equal(e.resourceForProduct("prod_mail", "max_devices"), 10);
-  assert.equal(e.byProduct.prod_mail?.max_devices, 10);
+test("payload versions other than 4 are refused", () => {
+  for (const version of [1, 3, 5]) {
+    const claims = { ...fixtureClaims("license_payload_v4.json"), payload_version: version };
+    assert.throws(
+      () => parseLicenseClaims(claims),
+      (e: unknown) =>
+        e instanceof TwoKeyError &&
+        e.code === "license_malformed" &&
+        e.message.includes(`payload_version ${version}`),
+    );
+  }
 });
 
-test("catalog intersection fails closed", () => {
-  const fixturePath = join(
-    here,
-    "../../../../../../conformance/fixtures/license_payload_v3.json",
-  );
-  const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as {
-    claims: unknown;
-  };
-  const payload = parseLicenseClaims(raw.claims);
-  const open = licenseEntitlements(payload, 1_700_000_000);
-  assert.equal(open.hasProduct("prod_mail"), true);
-  assert.equal(open.hasOffering("scomm_connector_5"), true);
-
-  const gated = licenseEntitlements(payload, 1_700_000_000, {
-    productIds: ["prod_mail"],
-    offeringCodes: ["scomm_connector_5"],
-    addonCodes: ["scomm_connector"],
-  });
-  assert.equal(gated.hasProduct("prod_mail"), true);
-  assert.equal(gated.hasOffering("scomm_connector_5"), true);
-  assert.equal(gated.hasAddon("scomm_connector"), true);
-  assert.equal(gated.hasProduct("unknown_product"), false);
-  assert.equal(gated.hasOffering("unknown_offering"), false);
-  assert.equal(gated.hasAddon("unknown_addon"), false);
-
-  const otherApp = licenseEntitlements(payload, 1_700_000_000, {
-    productIds: ["other_product"],
-    offeringCodes: ["other_offering"],
-    addonCodes: ["other_addon"],
-  });
-  assert.equal(otherApp.hasProduct("prod_mail"), false);
-  assert.equal(otherApp.hasOffering("scomm_connector_5"), false);
-  assert.equal(otherApp.hasAddon("scomm_connector"), false);
+test("sources expose plan code and bundle flag", () => {
+  const payload = parseLicenseClaims(fixtureClaims("license_payload_v4.json"));
+  const processor = new LicenseProcessor(payload, { clock: () => expectedDoc.now });
+  const storage = processor.sources("storage");
+  assert.equal(storage.length, 1);
+  assert.equal(storage[0]?.plan.code, "pro_bundle");
+  assert.equal(storage[0]?.plan.isBundle, true);
+  assert.equal(processor.sources("base")[0]?.plan.isBundle, false);
 });
 
-test("Scomm host catalogs split pgp / pqc / linux on one JWT", () => {
-  const splitPath = join(
-    here,
-    "../../../../../../conformance/fixtures/license_payload_scomm_split.json",
-  );
-  const catalogsPath = join(
-    here,
-    "../../../../../../conformance/fixtures/scomm_host_catalogs.json",
-  );
-  const split = JSON.parse(readFileSync(splitPath, "utf8")) as {
-    claims: unknown;
-  };
-  const hosts = JSON.parse(readFileSync(catalogsPath, "utf8"));
-  const payload = parseLicenseClaims(split.claims);
-
-  const open = licenseEntitlements(payload, 1_700_000_000);
-  assert.equal(open.hasAddon("linux"), true);
-  assert.equal(open.hasAddon("pgp"), true);
-  assert.equal(open.hasAddon("pqc"), true);
-  assert.equal(open.hasProduct("prod_mail"), true);
-
-  const email = licenseEntitlements(payload, 1_700_000_000, catalogForHost(hosts, "scommDesktop"));
-  assert.equal(email.hasProduct("Scomm"), true);
-  assert.equal(email.hasProduct("prod_mail"), false);
-  assert.equal(email.resourceForProduct("Scomm", "max_devices"), 5);
-  assert.equal(email.resourceInt("max_devices"), 5);
-  assert.equal(email.hasAddon("pqc"), true);
-  assert.equal(email.hasAddon("ai_assistant"), true);
-  assert.equal(email.hasAddon("pgp"), false);
-  assert.equal(email.hasAddon("linux"), false);
-
-  const emailLinux = licenseEntitlements(
-    payload,
-    1_700_000_000,
-    catalogForHost(hosts, "scommLinux"),
-  );
-  assert.equal(emailLinux.hasAddon("linux"), true);
-  assert.equal(emailLinux.hasAddon("pqc"), true);
-  assert.equal(emailLinux.hasAddon("pgp"), false);
-
-  const office = licenseEntitlements(payload, 1_700_000_000, catalogForHost(hosts, "office"));
-  assert.equal(office.hasProduct("Scomm"), true);
-  assert.equal(office.hasAddon("pgp"), true);
-  assert.equal(office.hasAddon("pqc"), true);
-  assert.equal(office.hasAddon("ai_assistant"), true);
-  assert.equal(office.hasAddon("linux"), false);
-  assert.equal(office.hasAddon("accent_color"), false);
-  assert.equal(
-    office.subscriptions.some((sub) => sub.addonCode === "linux"),
-    false,
-  );
-  assert.equal(
-    office.subscriptions.some((sub) => sub.addonCode === "ai_assistant"),
-    true,
-  );
+test("processor follows the clock", () => {
+  const payload = parseLicenseClaims(fixtureClaims("license_payload_v4.json"));
+  let now = expectedDoc.now;
+  const processor = new LicenseProcessor(payload, { clock: () => now });
+  assert.equal(processor.offeringCount("storage"), 4);
+  now = 4000000000;
+  assert.equal(processor.offeringCount("storage"), 0);
+  assert.equal(processor.offeringCount("base"), 3);
 });
 
-test("catalog productNames remap serial JWT product_id without double-counting", () => {
-  const payload = parseLicenseClaims({
-    payload_version: 3,
-    paying_party: {
-      id: "pp1",
-      identity_provider: "google",
-      identity_subject: "sub",
-      billing_email: "a@b.com",
-    },
-    subscriptions: [
-      {
-        subscription_id: "s1",
-        plan_id: "1",
-        plan_name: "A",
-        product_id: "42",
-        product_name: "Scomm",
-        subscription_status: "active",
-        valid_until: 4102444800,
-        quantity: 1,
-        offerings: [
-          {
-            offering_id: "o1",
-            offering_code: "pqc",
-            product_id: "42",
-            product_name: "Scomm",
-            units: 1,
-            resources: { max_devices: 5, addon_code: "pqc" },
-          },
-        ],
-      },
-    ],
-    entitlements: {
-      by_product: { "42": { max_devices: 5 } },
-      addons: ["pqc"],
-      by_offering_code: { pqc: { addon_code: "pqc" } },
-    },
-  });
-  const gated = licenseEntitlements(payload, 1_700_000_000, {
-    productNames: ["Scomm"],
-    offeringCodes: ["pqc"],
-    addonCodes: ["pqc"],
-  });
-  assert.equal(gated.hasProduct("Scomm"), true);
-  assert.equal(gated.hasProduct("42"), false);
-  assert.equal(gated.resourceForProduct("Scomm", "max_devices"), 5);
-  assert.equal(gated.resourceInt("max_devices"), 5);
+test("organization-paid subscriptions and device matching", () => {
+  const merged = mergeLicenses([
+    parseLicenseClaims(fixtureClaims("license_payload_v4.json")),
+    parseLicenseClaims(fixtureClaims("license_payload_v4_org.json")),
+  ]);
+  assert.deepEqual(
+    organizationPaidSubscriptions(merged).map((s) => s.subscriptionId),
+    ["sub_storage_org"],
+  );
+  assert.equal(isOrganizationManaged(merged), false);
+  assert.equal(licenseListsSki(merged, "ski-desk"), true);
+  assert.equal(licenseListsSki(merged, "ski-other"), false);
+  assert.equal(licenseAllowsDevice(merged, "ski-other"), false);
+  assert.equal(licenseAllowsDevice({ ...merged, devices: [] }, "ski-other"), true);
+  assert.equal(licenseListsSki(null, "ski-desk"), false);
 });
 
-test("bundle plan GROUP BY product SUM resources; normalized JSON has no prices", () => {
-  const payload = parseLicenseClaims({
-    payload_version: 3,
-    exp: 4102444800,
-    paying_party: {
-      id: "pp1",
-      identity_provider: "google",
-      identity_subject: "sub",
-      billing_email: "a@b.com",
-    },
-    subscriptions: [
-      {
-        subscription_id: "s1",
-        plan_id: "plan_bundle",
-        plan_name: "All Add-ons Bundle",
-        product_id: "1",
-        product_name: "Scomm",
-        subscription_status: "active",
-        valid_until: 4102444800,
-        quantity: 1,
-        offerings: [
-          {
-            offering_id: "o1",
-            offering_code: "pgp",
-            product_id: "1",
-            product_name: "Scomm",
-            units: 1,
-            resources: { addon_code: "pgp", mailboxes: 10 },
-          },
-          {
-            offering_id: "o2",
-            offering_code: "linux",
-            product_id: "1",
-            product_name: "Scomm",
-            units: 1,
-            resources: { addon_code: "linux", mailboxes: 5 },
-          },
-        ],
-      },
-    ],
-  });
-  const e = licenseEntitlements(payload, 1_700_000_000);
-  assert.equal(e.resourceForProduct("Scomm", "mailboxes"), 15);
-  assert.equal(e.hasAddon("pgp"), true);
-  assert.equal(e.hasAddon("linux"), true);
-  const snap = e.normalizedJson();
-  assert.deepEqual(snap, {
-    products: {
-      Scomm: {
-        pgp: { count: 1, mailboxes: 10 },
-        linux: { count: 1, mailboxes: 5 },
-      },
-    },
-  });
-  assert.equal(JSON.stringify(snap).includes("price"), false);
-  assert.equal(JSON.stringify(snap).includes("plan_name"), false);
-});
-
-test("COUNT(*) per feature; extra resources stay on that feature", () => {
-  const payload = parseLicenseClaims({
-    payload_version: 3,
-    exp: 4102444800,
-    paying_party: {
-      id: "pp1",
-      identity_provider: "google",
-      identity_subject: "sub",
-      billing_email: "a@b.com",
-    },
-    subscriptions: [
-      {
-        subscription_id: "s1",
-        plan_id: "plan_x",
-        plan_name: "X",
-        product_id: "1",
-        product_name: "Scomm",
-        subscription_status: "active",
-        valid_until: 4102444800,
-        quantity: 2,
-        offerings: [
-          {
-            offering_id: "o-pgp",
-            offering_code: "pgp",
-            product_id: "1",
-            product_name: "Scomm",
-            units: 1,
-            resources: { addon_code: "pgp" },
-          },
-          {
-            offering_id: "o-spam",
-            offering_code: "spam_filter",
-            product_id: "1",
-            product_name: "Scomm",
-            units: 1,
-            resources: { addon_code: "spam_filter", mailbox: 5 },
-          },
-        ],
-      },
-    ],
-  });
-  const snap = licenseEntitlements(payload, 1_700_000_000).normalizedJson();
-  assert.deepEqual(snap.products.Scomm.pgp, { count: 2 });
-  assert.deepEqual(snap.products.Scomm.spam_filter, { count: 2, mailbox: 10 });
+test("splitLicenses takes one license per line", () => {
+  assert.deepEqual(splitLicenses(" a.b.c\r\n\nd.e.f \n"), ["a.b.c", "d.e.f"]);
 });

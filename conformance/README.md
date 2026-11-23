@@ -4,8 +4,10 @@ Shared test vectors. Dart (`packages/dart/test`) and JavaScript (`packages/javas
 
 | Path | Purpose |
 |------|---------|
-| `fixtures/license_payload_v1.json` | License JWT claim names (legacy payload) |
-| `fixtures/license_payload_v3.json` | Offerings license payload |
+| `fixtures/license_payload_v4.json` | License v4 claims (tenant `acme`): direct plan, bundle, ended, satisfying and unknown codes |
+| `fixtures/license_payload_v4_org.json` | Second license for the same device, repeating one subscription |
+| `fixtures/acme_catalog_export.json` | Host catalog export (`exportVersion` 1) with three hosts |
+| `fixtures/license_v4_expected.json` | Expected `LicenseProcessor` sums per case (Dart and JS both run every case) |
 | `fixtures/machine_authn_*.json` | Machine enroll HTTP |
 | `fixtures/agent_token_*.json` | Agent token mint HTTP |
 | `dp-authz/fixtures.json` | AuthZ authorize / subset / actionCovers |

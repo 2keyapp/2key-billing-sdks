@@ -8,19 +8,19 @@ import {
 } from "./device.js";
 import { TwoKeyError } from "./errors.js";
 import {
-  licenseEntitlements,
+  LicenseProcessor,
+  licenseAllowsDevice,
   licenseListsSki,
-  type LicenseEntitlementsView,
   type LicensePayload,
-  type BillingSubscription,
 } from "./license.js";
+import type { OfferingCatalog } from "./offering-catalog.js";
 import {
   BrowserSessionManager,
   memorySessionStore,
   type AccountSession,
   type SessionStore,
 } from "./session.js";
-import { verifyLicenseJwt } from "./verify.js";
+import { verifyLicenseJwt, verifyLicenseJwts } from "./verify.js";
 
 const DEFAULT_ACCOUNT = "default";
 /** Default background license poll interval (6 hours). */
@@ -38,7 +38,7 @@ export type CreateBillingClientOptions = {
 
 /**
  * Using-party billing client: DeviceID + license restore/sync + catalog gates.
- * Behavioral parity with Dart `LicenseDeviceKeystore` + `BillingSession` + `LicenseEntitlements`.
+ * Behavioral parity with Dart `LicenseDeviceKeystore` + `BillingSession` + `LicenseProcessor`.
  */
 export class BillingClient {
   readonly config: SdkConfig;
@@ -89,7 +89,7 @@ export class BillingClient {
     return exportDevicePaste(identity);
   }
 
-  /** Verify a cached license JWT and paint gates immediately. */
+  /** Verify the cached license(s) and paint gates immediately. */
   async restore(accountKey?: string): Promise<LicensePayload | null> {
     const key = accountKey?.trim() || this.accountKey;
     const stored = await this.session.load(key);
@@ -99,17 +99,20 @@ export class BillingClient {
       return this.payload;
     }
     try {
-      this.payload = await verifyLicenseJwt(stored.licenseJwt, this.config.publicKeyPem);
+      this.payload = await verifyLicenseJwts(stored.licenseJwt, this.config.publicKeyPem);
       return this.payload;
     } catch {
       return this.payload;
     }
   }
 
-  /** Verify a pasted license JWT and persist it. */
+  /**
+   * Verify pasted license text (one signed license per line; several are
+   * merged) and persist it.
+   */
   async pasteLicense(jwt: string, accountKey?: string): Promise<LicensePayload> {
     const key = accountKey?.trim() || this.accountKey;
-    const payload = await verifyLicenseJwt(jwt, this.config.publicKeyPem);
+    const payload = await verifyLicenseJwts(jwt, this.config.publicKeyPem);
     this.payload = payload;
     const current = (await this.session.load(key)) ?? { accountKey: key };
     await this.session.save({ ...current, accountKey: key, licenseJwt: jwt.trim() });
@@ -161,7 +164,7 @@ export class BillingClient {
 
     if (result.kind === "not_modified") {
       if (!this.payload && stored.licenseJwt) {
-        this.payload = await verifyLicenseJwt(stored.licenseJwt, this.config.publicKeyPem);
+        this.payload = await verifyLicenseJwts(stored.licenseJwt, this.config.publicKeyPem);
       }
       if (!this.payload) {
         throw new TwoKeyError("not_modified", "License unchanged but no cached JWT is usable.");
@@ -182,40 +185,23 @@ export class BillingClient {
     return payload;
   }
 
-  entitlements(nowUnix?: number): LicenseEntitlementsView {
+  /** Last verified license (merged when several were pasted), or null. */
+  get license(): LicensePayload | null {
+    return this.payload;
+  }
+
+  /**
+   * Sums and gates over the verified license. Uses `opts.catalog`, else
+   * `config.catalog`; `opts.clock` returns unix seconds (default: now).
+   */
+  licenseProcessor(opts?: { catalog?: OfferingCatalog; clock?: () => number }): LicenseProcessor {
     if (!this.payload) {
-      throw new TwoKeyError("license_malformed", "No verified license. Call restore() or syncLicense() first.");
+      throw new TwoKeyError("license_malformed", "No verified license. Call restore() or pasteLicense() first.");
     }
-    return licenseEntitlements(this.payload, nowUnix, this.config.catalog);
-  }
-
-  hasProduct(productId: string): boolean {
-    return this.entitlements().hasProduct(productId);
-  }
-
-  hasOffering(offeringCode: string): boolean {
-    return this.entitlements().hasOffering(offeringCode);
-  }
-
-  hasAddon(addonCode: string): boolean {
-    return this.entitlements().hasAddon(addonCode);
-  }
-
-  /**
-   * Seats this binary may show (`config.catalog ∩ JWT`).
-   * Use this instead of `restore()`/`payload.subscriptions`.
-   */
-  hostSubscriptions(nowUnix?: number): BillingSubscription[] {
-    return this.entitlements(nowUnix).subscriptions;
-  }
-
-  /**
-   * Product → feature → `{ count, …resources }`. No prices. Query on app start.
-   */
-  normalizedEntitlements(nowUnix?: number): {
-    products: Record<string, Record<string, Record<string, number>>>;
-  } {
-    return this.entitlements(nowUnix).normalizedJson();
+    return new LicenseProcessor(this.payload, {
+      catalog: opts?.catalog ?? this.config.catalog,
+      clock: opts?.clock,
+    });
   }
 
   startPolling(opts: {
@@ -255,7 +241,7 @@ export class BillingClient {
 
   private assertLocalDevice(ski: string): void {
     if (!this.payload) return;
-    if (!licenseEntitlements(this.payload).allowsDevice(ski)) {
+    if (!licenseAllowsDevice(this.payload, ski)) {
       throw new TwoKeyError(
         "license_device_mismatch",
         "This device is not listed on the license. Bind or replace a device.",
@@ -306,7 +292,7 @@ export class BillingClient {
   }
 }
 
-/** Host entry: configure origin, PEM, storage prefix, and optional static catalog. */
+/** Host entry: configure origin, PEM, storage prefix, and optional host catalog. */
 export function createBillingClient(
   config: SdkConfig,
   opts?: CreateBillingClientOptions,

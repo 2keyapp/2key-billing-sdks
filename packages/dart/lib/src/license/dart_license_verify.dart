@@ -56,11 +56,11 @@ VerifyResult verifyLicenseJwtDart({
 
   try {
     final payload = BillingTokenPayload.fromJson(claims);
-    if (payload.hasExpiredIncludedSubscription) {
+    if (payload.allSubscriptionsEnded()) {
       return const VerifyFailure(
         BillingTokenError(
           message:
-              'A subscription on this license has expired. Get a new license from the billing portal.',
+              'Every subscription on this license has ended. Get a new license from the billing portal.',
           reason: BillingTokenErrorReason.expired,
         ),
       );

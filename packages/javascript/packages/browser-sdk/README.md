@@ -26,28 +26,29 @@ import { createAdminClient, createMachineAuthnClient } from "@2key/browser-sdk/d
 ```
 
 ```ts
-import { catalogForHost, createBillingClient } from "@2key/browser-sdk";
-import hosts from "./hosts.json";
+import { createBillingClient, OfferingCatalog } from "@2key/browser-sdk";
+import catalogExport from "./catalog-export.json";
 
 const billing = createBillingClient({
   apiBaseUrl: "https://billing.example.com",
   publicKeyPem,
   storagePrefix: "my-app",
-  catalog: catalogForHost(hosts, "<hostKey>"),
+  catalog: OfferingCatalog.fromJson(catalogExport).forHost("<hostKey>"),
 });
 
 await billing.ensureDeviceId({ friendlyName: "Office WebView" });
 await billing.restore();
-await billing.syncLicense({ accessToken });
-if (!billing.hasProduct("<productName>")) {
+await billing.pasteLicense(pastedText); // one signed license per line; merged
+const license = billing.licenseProcessor();
+if (!license.holds("<offeringCode>")) {
   /* locked */
 }
-const seats = billing.hostSubscriptions();
+const diskGb = license.resourceAmount("<resourceKey>");
 ```
 
-Bake **this tenant’s** `hosts.json` at build time. `catalogForHost(hosts, hostKey)` picks one slice from that file. Product identity is a catalog name, not a Postgres serial id. The SDK has no built-in tenant catalog.
+Licenses are payload v4 only. `LicenseProcessor` adds up live subscriptions (active or trialing, `valid_until` after now): `plans()`, `offerings()`, `resources()`, `offeringCount`, `resourceAmount`, `holdsPlan`, `holds`, `sources`, `expiryFor`. Amounts are already multiplied by billing.
 
-Gates and seat lists use `billing.entitlements()` / `hostSubscriptions()` (`catalog ∩ JWT`). Do not iterate `restore()` / `payload.subscriptions` for UI — that list is the full identity JWT. Device bind still uses the raw JWT.
+Bake **this tenant’s** catalog export (`billing-seed export`) at build time; `OfferingCatalog.forHost(hostKey)` keeps the offerings that host sells. Codes the catalog does not know are dropped (fail closed). The SDK has no built-in tenant catalog. Device checks use the raw signed `devices` (`licenseListsSki`, `licenseAllowsDevice`).
 
 ## Pillars
 
