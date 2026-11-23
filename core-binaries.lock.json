@@ -1,20 +1,44 @@
 {
-  "version": "0.1.2",
-  "tag": "v0.1.2",
+  "version": "0.2.0",
+  "tag": "v0.2.0",
   "repo": "2keyapp/2key-core-sdk",
-  "note": "SHA256 pins for 2key-core-sdk release v0.1.2 (two_key_crypto_* C ABI).",
+  "note": "SHA256 pins for 2key-core-sdk release v0.2.0 (two_key_crypto_* C ABI; license payload v4).",
   "assets": {
-    "two-key-linux-x86_64": { "sha256": "9c0af2bf1caafaeba604088966ab3b116a8ceaa85ba7f8e5b58632ef982434b4" },
-    "two-key-linux-aarch64": { "sha256": "295aa31cfe3ec0f4851907c7c581af02503f584cde77bddbe7c3285ad613bd7b" },
-    "two-key-macos-x86_64": { "sha256": "77a6b87c4c9b3a686477ebfe4859cc3bde38aafa7aa38d33218983ae0ffedd2f" },
-    "two-key-macos-aarch64": { "sha256": "3602f339d637088d9309a559458d28dca404292b5740d9de343ceba0a4f58256" },
-    "two-key-windows-x86_64.exe": { "sha256": "81b6303ce900582dd3f0b3d01b26910d73fbf42c0fd1b84e6cd90b156ec101fc" },
-    "two-key-windows-aarch64.exe": { "sha256": "5b93c9e1b75b4acb9f0ac936dd043426e0b5354dc7868ffd07a4ba7b37ede0c0" },
-    "libtwo_key_core-linux-x86_64.so": { "sha256": "863b8c6ee1507801991cc9a53648bcb212cb5848940318e7d5482b711a4ea443" },
-    "libtwo_key_core-linux-aarch64.so": { "sha256": "0f393705d49ae9578b0cbf7cafeda9220ded53d328412c71b48c843e0d106f38" },
-    "libtwo_key_core-macos-x86_64.dylib": { "sha256": "e0cd87ff4dbd1c2e0d1e58555e6be08c18ceae5dbf22836a8c6dea4bc8a3fa44" },
-    "libtwo_key_core-macos-aarch64.dylib": { "sha256": "79cbc719cc128e4413a8a15a3863838f3f28d682fc8d767ec506b2437c0407c5" },
-    "two_key_core-windows-x86_64.dll": { "sha256": "ab08886a69da78882285c02e314e8d33db3c30ffb2f4c77d848744489f076ebf" },
-    "two_key_core-windows-aarch64.dll": { "sha256": "65058d82af14719cb1bab44376eea44af26ef2e0d3d20498bfd661086680fac2" }
+    "two-key-linux-x86_64": {
+      "sha256": "9c34760e5b3b504455f909ee0e84d9927f49b18cf26889cb34ee9a9cf0dd4e9b"
+    },
+    "two-key-linux-aarch64": {
+      "sha256": "035dc61f50799ab92d25e553df8187f636eb4de50392cd9a5981c57700ae9589"
+    },
+    "two-key-macos-x86_64": {
+      "sha256": "6a55a0f4d539cd7561981d7fa2f99d036cb38454fb45ede5e945fc9e95a677cf"
+    },
+    "two-key-macos-aarch64": {
+      "sha256": "18d88d0ebc1c2b555b74d470d97cbc606f28784e54291649d7582148c4ef897f"
+    },
+    "two-key-windows-x86_64.exe": {
+      "sha256": "023294f8dafdcd57967d79730ea1288620be67312a48ab134613e00fa0a03bf8"
+    },
+    "two-key-windows-aarch64.exe": {
+      "sha256": "a2ca70eb365f99f7be077d433c6996022455afc9482798fcfab6a604f4ad8511"
+    },
+    "libtwo_key_core-linux-x86_64.so": {
+      "sha256": "45d1f19a1a7ea373b935a04288f976ec2e65b60518819fc8b25099e526d34500"
+    },
+    "libtwo_key_core-linux-aarch64.so": {
+      "sha256": "9d967e76b5ce1a584f85a6dd8a81422f3be1a6f36d622dadb7a4fbbf33677ff3"
+    },
+    "libtwo_key_core-macos-x86_64.dylib": {
+      "sha256": "54fe7db0bc8c36b6df101baabf5fe1a854245554542fc7ef66ae309c6dbc4b8e"
+    },
+    "libtwo_key_core-macos-aarch64.dylib": {
+      "sha256": "f26dc539e0ec648c787badd57d5465813fb560ee80958290a106be940b37f421"
+    },
+    "two_key_core-windows-x86_64.dll": {
+      "sha256": "d5d2f7305b97ab5aac90f0f4c48f313d07f1e49894f5abb6e9fb097e3732537f"
+    },
+    "two_key_core-windows-aarch64.dll": {
+      "sha256": "02818c9cb6024d6fdc41e6c1c9cc9193c27d29171f5d715a2c7770709e577c07"
+    }
   }
 }
