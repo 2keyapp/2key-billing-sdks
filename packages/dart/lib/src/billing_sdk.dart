@@ -317,13 +317,20 @@ class BillingSdk {
     throw StateError((result as BootstrapFailure).message);
   }
 
-  /// Public monthly + annual plan catalog for in-app pricing UI.
+  /// Public monthly + quarterly + annual plan catalog for in-app pricing UI.
+  ///
+  /// [surface] and [platform] are host tokens from the merchant's
+  /// catalog.json; when set, only plans offered there are returned.
   static Future<PlanCatalog> fetchPlanCatalog({
-    int? productId,
+    String? productId,
+    String? surface,
+    String? platform,
     bool includeInactive = false,
   }) => PlanCatalog.load(
     _apiClientOrThrow,
     productId: productId,
+    surface: surface,
+    platform: platform,
     includeInactive: includeInactive,
   );
 

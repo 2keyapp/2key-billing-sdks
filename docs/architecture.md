@@ -351,7 +351,7 @@ Every `2key_*_sdk` (and `2key_core`) MUST support:
 7. **License sync** — `GET /api/v1/license` with Bearer; support If-None-Match / 304.
 8. **Bootstrap** — `GET /api/v1/subscriptions/me` (or successor).
 9. **Catalog** — public plans.
-10. **Entitlements read** — from license payload (addons, seats, flags).
+10. **Entitlements read** — from license payload v4: per subscription a plan code, granted offerings and resources (already multiplied by billing); `LicenseProcessor` sums the live subscriptions.
 11. **Polling / foreground** — optional background sync policy.
 12. **Portal handoff** — URL for paying-party portal.
 13. **Usage reporting** (when API ships) — `POST /api/v1/usage/events` (or equivalent).
@@ -398,7 +398,7 @@ Initial groups (extend as features land):
 
 - Algorithm: ES256.
 - Public key distributed to SDKs (asset/PEM); **private key only on server**.
-- Payload fields: subscriptions, addons, expiry, account ids — match **conformance fixtures** (extracted from current Dart decoder).
+- Payload v4 fields: paying/using party, devices, and per-subscription plan code, status, `valid_until`, offerings and resources — match **conformance fixtures** (`license_payload_v4*.json`, `license_v4_expected.json`). Ended subscriptions are dropped; the license is refused only when every subscription has ended.
 
 ---
 

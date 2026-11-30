@@ -9,6 +9,8 @@ export {
   type BindLicenseDeviceInput,
   type BindLicenseDeviceResult,
   type LicenseDevicePlatform,
+  type LicenseDeviceSeat,
+  type LicenseDeviceSummary,
 } from "./api.js";
 export {
   normalizeApiBaseUrl,
@@ -44,7 +46,13 @@ export {
   type AccountSession,
   type SessionStore,
 } from "./session.js";
-export { parsePlan, type Plan } from "./catalog.js";
+export {
+  parsePlan,
+  parsePlanOfferingLink,
+  type BillingInterval,
+  type Plan,
+  type PlanOfferingLink,
+} from "./catalog.js";
 export {
   CATALOG_EXPORT_VERSION,
   OfferingCatalog,

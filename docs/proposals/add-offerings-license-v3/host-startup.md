@@ -1,3 +1,5 @@
+> **Superseded by [docs/proposals/add-license-v4](../add-license-v4/proposal.md).** License payload v3 and its v2 dual-read are removed; this document is kept for history only.
+
 # Host: license cache at start + feature gates
 
 Using-party apps (e.g. Scomm) should treat the signed license as offline entitlement truth. Amounts stay in the plan catalog / portal only.

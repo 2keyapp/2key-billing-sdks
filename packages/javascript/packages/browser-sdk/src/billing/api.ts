@@ -1,5 +1,5 @@
 import { normalizeApiBaseUrl, type SdkConfig, validateConfig } from "./config.js";
-import { parsePlan, type Plan } from "./catalog.js";
+import { type BillingInterval, parsePlan, type Plan } from "./catalog.js";
 import { TwoKeyError } from "./errors.js";
 import type { LicensePayload } from "./license.js";
 import { parseLicenseClaims } from "./license.js";
@@ -13,9 +13,15 @@ export type BootstrapResult =
   | { kind: "failure"; message: string; status?: number };
 
 export type FetchPlansQuery = {
-  productId?: number;
-  billingInterval?: "monthly" | "annual" | string;
+  /** Product id (bigint; billing accepts a decimal string or a number). */
+  productId?: string | number;
+  billingInterval?: BillingInterval;
+  /** When true, inactive plans are included (default: active only). */
   includeInactive?: boolean;
+  /** Host surface token from the merchant's catalog.json (offering `surfaces`). */
+  surface?: string;
+  /** Platform token from the merchant's catalog.json (offering `platforms`). */
+  platform?: string;
 };
 
 function unwrapData(body: unknown): Record<string, unknown> {
@@ -155,6 +161,10 @@ export class BillingApiClient {
     if (query.productId != null) u.searchParams.set("productId", String(query.productId));
     if (query.billingInterval) u.searchParams.set("billingInterval", query.billingInterval);
     if (query.includeInactive) u.searchParams.set("includeInactive", "true");
+    const surface = query.surface?.trim();
+    if (surface) u.searchParams.set("surface", surface);
+    const platform = query.platform?.trim();
+    if (platform) u.searchParams.set("platform", platform);
 
     let res: Response;
     try {
@@ -274,19 +284,29 @@ export type LicenseDevicePlatform = "web" | "ios" | "android" | "desktop" | "unk
 export type LicenseDeviceSummary = {
   deviceId: string;
   ski: string;
+  /** Public key `x` coordinate, when the device has a JWK. */
+  publicKey?: string | null;
   platform: string;
-  friendlyName?: string;
+  friendlyName?: string | null;
   createdAt?: string;
 };
 
+/**
+ * The holder's devices as seen from one seat subscription. With no seat yet,
+ * `subscriptionId` and `planId` are null and `planCode`/`planName` are absent.
+ */
 export type LicenseDeviceSeat = {
-  subscriptionId: string;
+  subscriptionId: string | null;
   memberId: string;
-  planId: string;
+  planId: string | null;
+  planCode?: string;
   planName?: string;
-  addonCode?: string;
   maxDevices: number;
   devices: LicenseDeviceSummary[];
+  /** Device removals or replacements left in the current window. */
+  swapsLeft: number;
+  /** With no swaps left, when the next one is allowed (ISO time). */
+  nextSwapAt: string | null;
 };
 
 export type BindLicenseDeviceInput = {

@@ -40,7 +40,7 @@ host catalog export (build)  +  verified license v4 (runtime)  →  LicenseProce
 
 `GET /api/v1/plans` is shop/CTA only — never the source of what the app enforces.
 
-Copy the catalog export at **build time**. Do not fetch it when the add-in starts. The host rule for `office` keeps only offerings with the `office` surface, so desktop-only offerings never show in Outlook.
+Copy the catalog export at **build time**. Do not fetch it when the add-in starts. The host rule for the add-in's host key (`hosts.<hostKey>.surfaces` in the export) keeps only offerings listed on those surfaces, so offerings sold only on other surfaces never show in Outlook. Host keys and offering codes come from the tenant's export; the examples below use placeholders.
 
 ### Target host API
 
@@ -48,7 +48,7 @@ Copy the catalog export at **build time**. Do not fetch it when the add-in start
 import { createBillingClient, OfferingCatalog } from "@2key/browser-sdk";
 import catalogExport from "./catalog-export.json";
 
-const catalog = OfferingCatalog.fromJson(catalogExport).forHost("office");
+const catalog = OfferingCatalog.fromJson(catalogExport).forHost("<hostKey>");
 const billing = createBillingClient({
   apiBaseUrl,
   publicKeyPem,
@@ -60,8 +60,8 @@ const deviceJson = await billing.exportDevicePaste({ friendlyName: "Outlook" });
 await billing.restore();                       // verify cached signed snapshot
 await billing.pasteLicense(snapshotFromPortal); // one license per line; merged
 const license = billing.licenseProcessor();
-if (!license.holds("pgp")) { /* PGP locked */ }
-if (license.holds("ai_assistant")) { /* BYOAI */ }
+if (!license.holds("<baseOfferingCode>")) { /* locked */ }
+if (license.holds("<addOnOfferingCode>")) { /* add-on feature */ }
 ```
 
 Codes the catalog does not know are dropped (fail closed). License never contains prices; shop prices come from `catalog.plans[code].pricings`.
@@ -83,7 +83,7 @@ One change, no shim:
 
 1. Pin `@2key/browser-sdk`.
 2. Rewrite `AccountBillingPanel` onto DeviceID + license sync + gates.
-3. Point the BYOAI gate at `billing.licenseProcessor().holds("ai_assistant")`.
+3. Point each feature gate at `billing.licenseProcessor().holds("<offeringCode>")`, with codes from the tenant's catalog export.
 4. **Delete** `packages/billing`.
 5. CI-forbid `better-auth` and local JWT parsers.
 6. Rewrite OpenSpec `006-billing-auth-js`: host consumes the JS SDK; do not port Dart.
@@ -162,22 +162,22 @@ Until this is named, `VITE_BILLING_ORIGIN` stays an env var.
 - Same price + both surfaces → one offering code listed on both surfaces.
 - Different price or applicability → separate offering codes.
 
-`GET /api/v1/plans?surface=office` is shop/CTA only.
+`GET /api/v1/plans?surface=<surface>` is shop/CTA only.
 
 ```ts
-const license = billing.licenseProcessor(); // catalog narrowed to "office"
-if (license.holds("pgp")) { /* Outlook OpenPGP ECC — classical */ }
+const license = billing.licenseProcessor(); // catalog narrowed to "<hostKey>"
+if (license.holds("<offeringCode>")) { /* feature unlocked in Outlook */ }
 ```
 
 ### What license check runs before IDR (local AI)?
 
 IDR is a third-party tunnel (`idr.to`). Billing only answers “is this user allowed to use it?”
 
-- Same `ai_assistant` add-on as secMail local AI, or
+- The same add-on offering the desktop host uses for the feature, or
 - A separate IDR offering/seat, or
 - Both (assistant add-on **and** an IDR package).
 
-The add-in then calls `license.holds("ai_assistant")` and/or `license.holds("idr_personal_bundle")` before showing the IDR panel.
+The add-in then calls `license.holds("<addOnOfferingCode>")` and/or `license.holds("<idrOfferingCode>")` (or `holdsPlan("<idrPlanCode>")`) before showing the IDR panel.
 
 ## 10. SDK repo layout (this repo)
 

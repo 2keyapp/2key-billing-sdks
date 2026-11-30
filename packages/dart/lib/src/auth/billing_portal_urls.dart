@@ -57,10 +57,12 @@ class BillingPortalUrls {
     return uri.replace(queryParameters: {'access_token': token});
   }
 
-  /// Portal shop path for a stable shop slug (addon code or plan name).
+  /// Portal shop path for a stable shop slug: the catalog plan code
+  /// ([Plan.code]), e.g. `pqc` or `basic_bundle`.
   ///
-  /// Single-SKU plans use addon code (`pqc`); bundles use the catalog plan
-  /// name (`All Add-ons Bundle`). Portal resolves either via live plans.
+  /// The portal resolves the slug against live plans by plan code first, then
+  /// by the offering code of a single-offering plan, then by plan id. Plan
+  /// names are display text and are not resolved.
   String shopItemPath(String slug) {
     final needle = slug.trim();
     if (needle.isEmpty) {
@@ -73,7 +75,7 @@ class BillingPortalUrls {
     return '$normalizedBase/$encoded';
   }
 
-  /// Full portal purchase URL for [slug] (addon code or plan name).
+  /// Full portal purchase URL for [slug] (the catalog plan code).
   Uri shopItem(String slug, {String? accessToken}) {
     final uri = Uri.parse('$_base${shopItemPath(slug)}');
     final token = accessToken?.trim();
