@@ -37,6 +37,11 @@ jobs:
         run: |
           flutter pub get
           flutter test
+      - name: Flutter tests (two_key_dart_auth)
+        working-directory: packages/dart_auth
+        run: |
+          flutter pub get
+          flutter test
 
   javascript:
     runs-on: ubuntu-latest

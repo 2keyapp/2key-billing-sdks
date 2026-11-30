@@ -4,7 +4,8 @@ import '../session/license_poll.dart';
 /// Build-time configuration for using-party billing integration.
 ///
 /// Host apps map dart-defines / env into this object, then call
-/// [BillingSdk.configureFrom]. Construct [BillingAuthClient.fromConfig] only
+/// [BillingSdk.configureFrom]. Construct `BillingAuthClient.fromConfig`
+/// (package `two_key_dart_auth`) only
 /// when the host performs billing-profile SSO; using-party apps that paste an
 /// offline license JWT SHOULD omit [deepLinkScheme].
 class BillingSdkConfig {
@@ -26,8 +27,8 @@ class BillingSdkConfig {
 
   /// App deep-link scheme for social OAuth callbacks (e.g. `myapp`).
   ///
-  /// Empty when the host does not run Better Auth / profile SSO. [BillingAuthClient]
-  /// requires a non-empty value.
+  /// Empty when the host does not run Better Auth / profile SSO.
+  /// `BillingAuthClient` (package `two_key_dart_auth`) requires a non-empty value.
   final String deepLinkScheme;
 
   /// Single namespace for auth cookie storage and session keys.

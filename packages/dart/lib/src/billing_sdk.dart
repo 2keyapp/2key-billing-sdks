@@ -22,7 +22,8 @@ import 'package:two_key_dart_sdk/src/license/license_processor.dart';
 /// library. Plan catalog remains Dart HTTP ([BillingApiClient]).
 ///
 /// Use [BillingSession] for persisted license state. Construct
-/// [BillingAuthClient] only when the host performs billing-profile SSO.
+/// `BillingAuthClient` (package `two_key_dart_auth`) only when the host
+/// performs billing-profile SSO.
 class BillingSdk {
   BillingSdk._();
 

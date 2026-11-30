@@ -1,10 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
-
-import '../logging/sdk_logger.dart';
-import 'billing_auth_exception.dart';
-import 'billing_auth_tokens.dart';
+import 'package:two_key_dart_sdk/two_key_dart_sdk.dart';
 
 /// Mints billing API JWTs via Better Auth `GET /api/auth/token` (JWT plugin).
 class BillingApiTokenMint {

@@ -1,9 +1,10 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Persists auth session secrets for [BillingAuthClient].
+/// Persists auth session secrets for `BillingAuthClient` (package
+/// `two_key_dart_auth`).
 ///
 /// Host apps implement this or use [SecureBillingAuthStorage]. Do not depend on
-/// Better Auth's `AuthStorage` — that type stays inside the SDK.
+/// Better Auth's `AuthStorage` — that type stays inside `two_key_dart_auth`.
 abstract interface class BillingAuthStorage {
   Future<String?> getItem(String key);
   Future<void> setItem(String key, String value);

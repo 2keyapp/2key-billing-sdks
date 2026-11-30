@@ -1,16 +1,7 @@
 import 'package:better_auth/better_auth.dart' as ba;
+import 'package:two_key_dart_sdk/two_key_dart_sdk.dart';
 
-import '../api/billing_api_client.dart';
-import '../config/billing_sdk_config.dart';
-import '../session/license_poll.dart';
-import '../logging/sdk_logger.dart';
 import 'billing_api_token_mint.dart';
-import 'billing_auth_discovery.dart';
-import 'billing_auth_exception.dart';
-import 'billing_auth_session.dart';
-import 'billing_auth_storage.dart';
-import 'billing_auth_tokens.dart';
-import 'billing_portal_urls.dart';
 
 /// Adapts [BillingAuthStorage] to Better Auth's internal [ba.AuthStorage].
 class _BetterAuthStorageAdapter implements ba.AuthStorage {
@@ -31,8 +22,9 @@ class _BetterAuthStorageAdapter implements ba.AuthStorage {
 
 /// Billing auth client — Better Auth Flutter SDK against the billing server.
 ///
-/// Host apps depend only on this facade (and other `billing_dart_sdk` types).
-/// Better Auth stays an internal SDK dependency and is not re-exported.
+/// Lives in `two_key_dart_auth`, apart from `two_key_dart_sdk`, so hosts that
+/// only verify offline licenses never pull in Better Auth. Better Auth stays an
+/// internal dependency of this package and is not re-exported.
 ///
 /// - **Identity:** social / email sign-in
 /// - **Billing API:** `GET /api/auth/token` after session (JWT plugin)

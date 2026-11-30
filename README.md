@@ -9,6 +9,7 @@ Hosts import **only** the package for their runtime. Never Better Auth, never pr
 | Runtime | Package | Path | Registry |
 |---------|---------|------|----------|
 | Flutter / Dart | `two_key_dart_sdk` | [`packages/dart`](packages/dart/) | pub (git until published) |
+| Flutter / Dart (online sign-in) | `two_key_dart_auth` | [`packages/dart_auth`](packages/dart_auth/) | git; only hosts that use `BillingAuthClient` |
 | Browser / Node | `@2key/browser-sdk` | [`packages/javascript/packages/browser-sdk`](packages/javascript/packages/browser-sdk/) | npm (workspace until published) |
 | Desktop CLI | `two-key` | [`scripts/fetch-binaries.*`](scripts/) | GitHub Release assets |
 
@@ -54,6 +55,7 @@ make test
 
 # Dart / Flutter
 cd packages/dart && flutter pub get && flutter test
+cd ../dart_auth && flutter pub get && flutter test
 
 # JavaScript / TypeScript
 cd packages/javascript && pnpm install && pnpm run ci

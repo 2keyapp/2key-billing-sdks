@@ -18,6 +18,9 @@ packages/dart/.dart_tool/
 packages/dart/build/
 packages/dart/.packages
 packages/dart/pubspec.lock
+packages/dart_auth/.dart_tool/
+packages/dart_auth/build/
+packages/dart_auth/pubspec.lock
 
 # IDE / OS
 .idea/

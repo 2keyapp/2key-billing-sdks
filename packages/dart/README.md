@@ -17,7 +17,7 @@ import 'package:two_key_dart_sdk/two_key_dart_sdk.dart';
 import 'package:two_key_dart_sdk/billing_dart_sdk.dart';
 ```
 
-Host apps depend on **this package only** — never `better_auth` or private `two-key-core` source.
+Host apps depend on **this package** — never `better_auth` or private `two-key-core` source. This package does not depend on Better Auth. Hosts that sign users in to the billing server (`BillingAuthClient`) also add [`two_key_dart_auth`](../dart_auth/); offline-license hosts do not.
 
 Licenses are payload v4 only (`BillingTokenPayload.fromJson` refuses other versions). `BillingSdk.licenseProcessor()` returns a [`LicenseProcessor`](lib/src/license/license_processor.dart) over the verified (and, for several pasted licenses, merged) license: `plans()`, `offerings()`, `resources()`, `offeringCount`, `resourceAmount`, `holdsPlan`, `holds`, `sources`, `expiryFor`. Only live subscriptions count (active or trialing, `validUntil` after now); the server already multiplied the amounts.
 

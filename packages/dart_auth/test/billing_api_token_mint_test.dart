@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:two_key_dart_sdk/src/auth/billing_api_token_mint.dart';
+import 'package:two_key_dart_auth/src/billing_api_token_mint.dart';
 
 void main() {
   group('BillingApiTokenMint.mintUsingPartyFromSessionCookie', () {
