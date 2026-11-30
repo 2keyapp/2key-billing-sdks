@@ -1,3 +1,5 @@
+> **Superseded by [docs/proposals/add-license-v4](../add-license-v4/proposal.md).** License payload v3 and its v2 dual-read are removed; this document is kept for history only.
+
 # Proposal: Offerings catalog + license payload v3 (SDK)
 
 Parent change: `2key-billing` OpenSpec change-id `add-product-offerings-license-v3` (capabilities: `catalog-offerings`, `catalog-plans`, `license-using-party-token`, `identity/subscription-seat`).

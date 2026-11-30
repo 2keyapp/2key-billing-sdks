@@ -10,7 +10,7 @@
 3. Paying-party: sign-in (platform-specific), mint billing API JWT for portal/shop
 4. Persist account session (tokens + profile) where needed for portal
 5. Do not GET /api/v1/license from using-party clients (410 by default)
-6. Offline verify signed snapshot; read entitlements (no JWT exp; any past valid_until rejects)
+6. Offline verify signed snapshot (payload v4, no JWT exp); sum plan codes, offerings and resources over live subscriptions (refused only when every subscription has ended)
 7. Optional: GET /api/v1/plans for shop CTAs
 8. Portal handoff (paying-party) via one-time token URL when allowed
 ```

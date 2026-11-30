@@ -40,7 +40,7 @@ A change to a claim name, error code, or `/api/v1` path is **one PR**. CI runs D
 | Artifact | Role |
 |----------|------|
 | [`openapi/2key-billing.yaml`](openapi/2key-billing.yaml) | HTTP contract |
-| [`conformance/fixtures/`](conformance/fixtures/) | License JWT claims (v1 + v3), machine enroll, agent token |
+| [`conformance/fixtures/`](conformance/fixtures/) | License JWT claims (payload v4) and expected sums, catalog export, machine enroll, agent token |
 | [`conformance/dp-authz/`](conformance/dp-authz/) | AuthZ authorize / subset vectors |
 | [`docs/error-codes.md`](docs/error-codes.md) | Stable snake_case codes |
 

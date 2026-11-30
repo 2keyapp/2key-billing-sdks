@@ -144,7 +144,7 @@ See [office-add-in-embed.md](office-add-in-embed.md).
 import { createBillingClient, OfferingCatalog } from "@2key/browser-sdk";
 import catalogExport from "./catalog-export.json";
 
-const catalog = OfferingCatalog.fromJson(catalogExport).forHost("office");
+const catalog = OfferingCatalog.fromJson(catalogExport).forHost("<hostKey>");
 const billing = createBillingClient({
   apiBaseUrl,
   publicKeyPem,
