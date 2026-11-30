@@ -215,14 +215,26 @@ class BillingApiClient {
   }
 
   /// GET `{origin}/api/v1/plans` — public catalog (no auth).
+  ///
+  /// [billingInterval] is one of [BillingInterval] (`monthly`, `quarterly`,
+  /// `annual`). [surface] and [platform] are host tokens from the merchant's
+  /// catalog.json; when set, only plans offered there are returned.
   Future<List<Plan>> fetchPlans({
-    int? productId,
+    String? productId,
     String? billingInterval,
+    String? surface,
+    String? platform,
     bool includeInactive = false,
   }) async {
+    final surfaceToken = surface?.trim();
+    final platformToken = platform?.trim();
     final query = <String, String>{
-      if (productId != null) 'productId': productId.toString(),
+      if (productId != null && productId.isNotEmpty) 'productId': productId,
       if (billingInterval != null) 'billingInterval': billingInterval,
+      if (surfaceToken != null && surfaceToken.isNotEmpty)
+        'surface': surfaceToken,
+      if (platformToken != null && platformToken.isNotEmpty)
+        'platform': platformToken,
       if (includeInactive) 'includeInactive': 'true',
     };
     final uri = Uri.parse('${_baseUrl}api/v1/plans').replace(queryParameters: query);

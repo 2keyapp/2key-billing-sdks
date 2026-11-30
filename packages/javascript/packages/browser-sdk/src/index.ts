@@ -67,6 +67,7 @@ export {
   localStorageSessionStore,
   memorySessionStore,
   parsePlan,
+  parsePlanOfferingLink,
   reportUsage,
   type SdkConfig,
   CATALOG_EXPORT_VERSION,
@@ -93,6 +94,10 @@ export {
   type AccountSession,
   type SessionStore,
   type Plan,
+  type PlanOfferingLink,
+  type BillingInterval,
+  type LicenseDeviceSeat,
+  type LicenseDeviceSummary,
   type UsageReportRequest,
   type UsageReportResult,
 } from "./billing/index.js";
