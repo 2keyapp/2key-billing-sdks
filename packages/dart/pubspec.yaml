@@ -15,11 +15,11 @@ dependencies:
   flutter_rust_bridge: 2.13.0
   http: ^1.2.0
   # Internal only — host apps must depend on two_key_dart_sdk, never better_auth.
-  # 54544a330 (dev10m-adv fork): ba_nonce on ?cookie= redirects, plus opt-in
+  # 54544a330 (2keyapp/better-auth): ba_nonce on ?cookie= redirects, plus opt-in
   # nativeSignIn (GET /native/sign-in/social instead of the authorization proxy).
   better_auth:
     git:
-      url: https://github.com/dev10m-adv/better-auth.git
+      url: https://github.com/2keyapp/better-auth.git
       ref: 54544a330ac3cebfe03b3078ee342204325900ba
       path: packages/clients/dart
   flutter_secure_storage: ">=9.2.4 <12.0.0"
