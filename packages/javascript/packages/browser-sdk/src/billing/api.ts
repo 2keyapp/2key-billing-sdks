@@ -267,7 +267,102 @@ export class BillingApiClient {
       throwHttp(res, body, "revokeLicenseDevice");
     }
   }
+
+  // Server-side trials (`/api/v1/trials`): bearer token of a signed-in owner;
+  // the server binds start/conversion to that session. The local trial
+  // (plan `trialDays`, addon entitlements) is unrelated and unchanged.
+
+  /** `GET /api/v1/trials/eligibility` — advisory. */
+  trialEligibility(opts: { accessToken: string; productCode: string; planCode: string }) {
+    const u = new URL(this.url("api/v1/trials/eligibility"));
+    u.searchParams.set("productCode", opts.productCode);
+    u.searchParams.set("planCode", opts.planCode);
+    return this.trialCall<TrialEligibility>("GET", u.toString(), opts.accessToken, "trialEligibility");
+  }
+
+  /** `POST /api/v1/trials` — start, or the organization's existing grant. */
+  startTrial(opts: { accessToken: string; productCode: string; planCode: string }) {
+    return this.trialCall<ServerTrialGrant>("POST", this.url("api/v1/trials"), opts.accessToken, "startTrial", {
+      productCode: opts.productCode,
+      planCode: opts.planCode,
+    });
+  }
+
+  /** `GET /api/v1/trials/:grantId` — status with `serverTime`. */
+  getTrial(opts: { accessToken: string; grantId: string }) {
+    return this.trialCall<ServerTrialGrant>(
+      "GET",
+      this.url(`api/v1/trials/${encodeURIComponent(opts.grantId)}`),
+      opts.accessToken,
+      "getTrial",
+    );
+  }
+
+  /** `POST /api/v1/trials/:grantId/conversion` — no `seatIds`: automatic. */
+  convertTrial(opts: { accessToken: string; grantId: string; seatIds?: string[] }) {
+    return this.trialCall<{ grant: ServerTrialGrant; rebound: number }>(
+      "POST",
+      this.url(`api/v1/trials/${encodeURIComponent(opts.grantId)}/conversion`),
+      opts.accessToken,
+      "convertTrial",
+      opts.seatIds ? { seatIds: opts.seatIds } : {},
+    );
+  }
+
+  private async trialCall<T>(
+    method: "GET" | "POST",
+    url: string,
+    accessToken: string,
+    operation: string,
+    body?: Record<string, unknown>,
+  ): Promise<T> {
+    if (!accessToken.trim()) {
+      throw new TwoKeyError("unauthorized", "Authorization token is required.");
+    }
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url, {
+        method,
+        headers: {
+          Authorization: bearer(accessToken),
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        credentials: "include",
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch (e) {
+      throw new TwoKeyError("network", `Network error (${operation})`, String(e));
+    }
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throwHttp(res, json, operation);
+    return unwrapData(json) as T;
+  }
 }
+
+/** Server-side trial grant as the API returns it (no identity keys). */
+export type ServerTrialGrant = {
+  id: string;
+  productCode: string;
+  planCode: string;
+  status: "active" | "expired" | "converted" | "revoked";
+  startsAt: string;
+  endsAt: string;
+  /** Show remaining time against this, not the device clock. */
+  serverTime: string;
+  durationDays: number | null;
+  resources: Record<string, number>;
+  permissions: Record<string, boolean>;
+  convertedAt: string | null;
+  revokedAt: string | null;
+};
+
+export type TrialEligibility = {
+  eligible: boolean;
+  reason?: string;
+  code?: string;
+  grant?: ServerTrialGrant | null;
+  serverTime: string;
+};
 
 export type LicenseDevicePlatform = "web" | "ios" | "android" | "desktop" | "unknown";
 

@@ -9,6 +9,8 @@ export {
   type BindLicenseDeviceInput,
   type BindLicenseDeviceResult,
   type LicenseDevicePlatform,
+  type ServerTrialGrant,
+  type TrialEligibility,
 } from "./api.js";
 export {
   normalizeApiBaseUrl,

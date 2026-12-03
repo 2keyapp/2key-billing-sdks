@@ -291,6 +291,23 @@ class BillingAuthClient {
     _throwOnError(result.error, 'Could not remove member');
   }
 
+  /// Create an organization owned by the signed-in user
+  /// (`POST /organization/create`). Billing canonicalizes [slug] (lowercase,
+  /// spaces to hyphens) and derives the permanent organization id from it.
+  /// Returns the stored slug. Bind it with [bindOrganization] afterwards.
+  Future<String> createOrganization({
+    required String name,
+    required String slug,
+  }) async {
+    final result = await _authClient.postJson('/organization/create', {
+      'name': name.trim(),
+      'slug': slug.trim(),
+    });
+    _throwOnError(result.error, 'Could not create the organization');
+    final stored = result.data?['slug'];
+    return stored is String && stored.isNotEmpty ? stored : slug.trim();
+  }
+
   Future<({String organizationId, String slug, String name, String role})>
       bindOrganization({String slug = 'me'}) async {
     final cookie = await getSessionCookie();

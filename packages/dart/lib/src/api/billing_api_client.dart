@@ -345,6 +345,96 @@ class BillingApiClient {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Server-side trials (`/api/v1/trials`). Bearer billing access token of a
+  // signed-in owner; the server binds start/conversion to that session.
+  // Unrelated to the local trial manager (sComm), which is unchanged.
+  // ---------------------------------------------------------------------------
+
+  /// GET `/api/v1/trials/eligibility` — advisory; `{eligible, reason?, grant?, serverTime}`.
+  Future<Map<String, dynamic>> trialEligibility({
+    required String authorizationToken,
+    required String productCode,
+    required String planCode,
+  }) =>
+      _trialCall(
+        'GET',
+        Uri.parse('${_baseUrl}api/v1/trials/eligibility').replace(
+          queryParameters: {'productCode': productCode, 'planCode': planCode},
+        ),
+        authorizationToken,
+        'trialEligibility',
+      );
+
+  /// POST `/api/v1/trials` — starts the organization's trial, or returns its
+  /// existing grant. Duration, seats and permissions come from the server.
+  Future<Map<String, dynamic>> startTrial({
+    required String authorizationToken,
+    required String productCode,
+    required String planCode,
+  }) =>
+      _trialCall(
+        'POST',
+        Uri.parse('${_baseUrl}api/v1/trials'),
+        authorizationToken,
+        'startTrial',
+        body: {'productCode': productCode, 'planCode': planCode},
+      );
+
+  /// GET `/api/v1/trials/:grantId` — status with `serverTime`.
+  Future<Map<String, dynamic>> getTrial({
+    required String authorizationToken,
+    required String grantId,
+  }) =>
+      _trialCall(
+        'GET',
+        Uri.parse('${_baseUrl}api/v1/trials/${Uri.encodeComponent(grantId)}'),
+        authorizationToken,
+        'getTrial',
+      );
+
+  /// POST `/api/v1/trials/:grantId/conversion` — [seatIds] null: automatic.
+  Future<Map<String, dynamic>> convertTrial({
+    required String authorizationToken,
+    required String grantId,
+    List<String>? seatIds,
+  }) =>
+      _trialCall(
+        'POST',
+        Uri.parse('${_baseUrl}api/v1/trials/${Uri.encodeComponent(grantId)}/conversion'),
+        authorizationToken,
+        'convertTrial',
+        body: {'seatIds': ?seatIds},
+      );
+
+  Future<Map<String, dynamic>> _trialCall(
+    String method,
+    Uri uri,
+    String authorizationToken,
+    String operation, {
+    Map<String, dynamic>? body,
+  }) async {
+    final raw = authorizationToken.trim();
+    if (raw.isEmpty) {
+      throw StateError('Authorization token is required.');
+    }
+    final headers = {
+      'Authorization': raw.toLowerCase().startsWith('bearer ') ? raw : 'Bearer $raw',
+      if (body != null) 'Content-Type': 'application/json',
+    };
+    final response = method == 'POST'
+        ? await _http.post(uri, headers: headers, body: jsonEncode(body))
+        : await _http.get(uri, headers: headers);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw billingSyncErrorFromHttp(
+        statusCode: response.statusCode,
+        operation: operation,
+        responseBody: response.body,
+      );
+    }
+    return _unwrapData(jsonDecode(response.body) as Map<String, dynamic>? ?? {});
+  }
+
   void close() => _http.close();
 
   static String? _readEtag(Map<String, String> headers) {
