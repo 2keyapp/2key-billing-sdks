@@ -113,13 +113,14 @@ describe("BillingApiClient.fetchPlans", () => {
 });
 
 describe("portalHandoffUrl", () => {
-  it("joins redirect + ott", () => {
+  it("joins redirect + one-time token as the portal's `token` param", () => {
     const url = portalHandoffUrl(
       { apiBaseUrl: "https://billing.example.com", publicKeyPem: "x", storagePrefix: "t" },
       { redirectPath: "/subscriptions", ott: "abc" },
     );
     assert.match(url, /\/auth\/handoff/);
-    assert.match(url, /ott=abc/);
+    assert.match(url, /[?&]token=abc/);
+    assert.doesNotMatch(url, /[?&]ott=/);
     assert.match(url, /redirect=%2Fsubscriptions/);
   });
 });

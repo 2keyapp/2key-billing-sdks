@@ -23,7 +23,53 @@ import { acquireApiToken, signInWithEmail, socialSignInUrl } from "@2key/browser
 import { createBillingClient, verifyLicenseJwt } from "@2key/browser-sdk/billing";
 import { authorize, enforceLocally } from "@2key/browser-sdk/authorize";
 import { createAdminClient, createMachineAuthnClient } from "@2key/browser-sdk/dp";
+
+// Browser-safe: auth + billing HTTP client + config + errors, no @2key/dp-ts
+import { signInWithEmail, portalUrlSignedIn, BillingApiClient } from "@2key/browser-sdk/web";
 ```
+
+The package root and `./dp` / `./billing` pull in `@2key/dp-ts`, which imports
+`node:crypto`, so they do not load in a plain browser. Web hosts (including
+no-build pages) use **`@2key/browser-sdk/web`**: every `./auth` export,
+`BillingApiClient` (+ its types), `validateConfig`, `normalizeApiBaseUrl`,
+`SdkConfig`, `TwoKeyError` and `ErrorCode`. License verification, device keys
+and DP clients are not in it.
+
+## Auth for a web host on another site
+
+Better Auth lives at `{billing}/api/auth`. Its session cookie is `SameSite=Lax`,
+so a host on another site never gets it back on `fetch`. The SDK keeps the
+host signed in with the bearer plugin instead:
+
+- `signInWithEmail`, `signUpWithEmail`, `bindOrganization`, `acquireApiToken`
+  and `exchangeOneTimeToken` save the `set-auth-token` response header with
+  `saveAuthSessionToken` (key `{storagePrefix}:ba-session-token` in
+  `localStorage`). Billing must expose that header to CORS
+  (`Access-Control-Expose-Headers: set-auth-token`; the bearer plugin does).
+  `captureAuthSessionToken(config, response)` does the same for your own calls.
+- Every auth call sends `Authorization: Bearer {saved token}` plus
+  `credentials: "include"`.
+- `generateOneTimeToken(config, { fetchImpl? })` — `GET /api/auth/one-time-token/generate`,
+  returns the token string.
+- `signOut(config, { fetchImpl? })` — `POST /api/auth/sign-out`, then clears the
+  saved token (also on 401 or a network error).
+
+### Opening the billing portal signed in
+
+```ts
+import { portalUrlSignedIn } from "@2key/browser-sdk/web";
+
+const config = { apiBaseUrl, portalBaseUrl, publicKeyPem, storagePrefix: "my-host" };
+const win = window.open("about:blank"); // open on click, before awaiting
+win.location.href = await portalUrlSignedIn(config, { redirectPath: "/subscriptions", slug: "me" });
+```
+
+`portalUrlSignedIn` mints a one-time token and returns
+`{portal}/auth/handoff?redirect=/subscriptions&token={ott}&slug=me`; with no
+session (401/403) it returns `{portal}/login?redirect=/subscriptions`.
+`portalHandoffUrl(config, { redirectPath, ott, slug?, query? })` builds the same
+URL from a token you already have. The portal reads `token`, `redirect` and
+`slug` (bind-org step); `redirect` must be a portal path.
 
 ```ts
 import { createBillingClient, OfferingCatalog } from "@2key/browser-sdk";

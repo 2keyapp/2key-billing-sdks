@@ -33,6 +33,22 @@ export function portalPathUrl(config: SdkConfig, redirectPath: string): string {
   return `${originSlash(base)}${path}`;
 }
 
+/** Portal sign-in page path. */
+export const PORTAL_LOGIN_PATH = "/login";
+
+/**
+ * Portal sign-in URL. The portal returns to `redirectPath` (a same-origin
+ * portal path such as `/subscriptions`) after sign-in.
+ */
+export function portalLoginUrl(config: SdkConfig, opts?: { redirectPath?: string }): string {
+  const u = new URL(portalPathUrl(config, PORTAL_LOGIN_PATH));
+  const redirect = opts?.redirectPath?.trim();
+  if (redirect) {
+    u.searchParams.set("redirect", redirect.startsWith("/") ? redirect : `/${redirect}`);
+  }
+  return u.toString();
+}
+
 /**
  * Start Better Auth social sign-in redirect (browser).
  * Host must register `callbackURL` in trusted origins / deep-link schemes on server.

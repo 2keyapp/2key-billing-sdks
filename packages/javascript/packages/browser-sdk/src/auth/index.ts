@@ -7,18 +7,30 @@ export {
   acquireUsingPartyApiToken,
   bindOrganization,
   exchangeOneTimeToken,
+  generateOneTimeToken,
   isOrgSlugRequiredBody,
   portalHandoffUrl,
+  portalUrlSignedIn,
+  signOut,
   PERSONAL_ORG_SLUG,
+  PORTAL_HANDOFF_PATH,
   type AcquireApiTokenResult,
   type AuthSessionOpts,
   type BindOrganizationResult,
 } from "./auth.js";
-export { clearAuthSessionToken, readAuthSessionToken, saveAuthSessionToken } from "./auth-session-store.js";
+export {
+  AUTH_TOKEN_HEADER,
+  captureAuthSessionToken,
+  clearAuthSessionToken,
+  readAuthSessionToken,
+  saveAuthSessionToken,
+} from "./auth-session-store.js";
 export {
   authBaseUrl,
   officeSocialStartUrl,
+  portalLoginUrl,
   portalPathUrl,
+  PORTAL_LOGIN_PATH,
   resolvedPortalBaseUrl,
   shopUrl,
   socialSignInUrl,
