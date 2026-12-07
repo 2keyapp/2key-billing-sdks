@@ -1,6 +1,7 @@
 import { authBaseUrl } from "./portal.js";
 import { TwoKeyError } from "../billing/errors.js";
 import type { SdkConfig } from "../billing/config.js";
+import { captureAuthSessionToken } from "./auth-session-store.js";
 
 export type EmailAuthUser = {
   id?: string;
@@ -45,6 +46,9 @@ async function postAuthJson(
   } catch (e) {
     throw new TwoKeyError("network", "Network error talking to billing auth", String(e));
   }
+  if (res.ok) {
+    captureAuthSessionToken(config, res);
+  }
   const json = await res.json().catch(() => ({}));
   const rec = asRecord(json);
   if (res.status === 401 || res.status === 403) {
@@ -74,7 +78,9 @@ function userFromBody(body: Record<string, unknown>): EmailAuthUser {
 }
 
 /**
- * `POST /api/auth/sign-in/email` — establishes a Better Auth session cookie.
+ * `POST /api/auth/sign-in/email` — establishes a Better Auth session cookie,
+ * and saves the bearer-plugin `set-auth-token` header (when exposed) so a host
+ * on another site stays signed in without the cookie.
  * Does not export Better Auth types.
  */
 export async function signInWithEmail(
@@ -93,6 +99,7 @@ export async function signInWithEmail(
 
 /**
  * `POST /api/auth/sign-up/email` — register and establish a session cookie.
+ * Saves the `set-auth-token` header like {@link signInWithEmail}.
  */
 export async function signUpWithEmail(
   config: SdkConfig,

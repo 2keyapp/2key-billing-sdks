@@ -125,12 +125,17 @@ Typical **paying-party portal** flow:
 2. `acquireApiToken(config)` — on `orgPickRequired` / `ORG_SLUG_REQUIRED`, bind `me` or a company slug in the portal UI, then remint.
 3. Bind devices and **issue** a signed snapshot (`POST /api/v1/license` or bind with `issueLicense`). Do not call `GET /api/v1/license` for using-party clients.
 4. `verifyLicenseJwt` / `verifyLicenseJwts` offline with the public PEM (no JWT `exp` required; refused only when every subscription has ended).
-5. Portal handoff from native: `portalHandoffUrl` + OTT from auth host. Hosts must pass `portalBaseUrl` (or open the configured portal URL) — never derive the portal from the billing API origin alone.
+5. Portal handoff: `portalUrlSignedIn(config, { redirectPath, slug? })` mints an OTT (`generateOneTimeToken`) and returns `{portal}/auth/handoff?redirect=…&token=…[&slug=…]` (or `{portal}/login?redirect=…` with no session); `portalHandoffUrl` builds the same URL from an OTT you already have. Hosts must pass `portalBaseUrl` (or open the configured portal URL) — never derive the portal from the billing API origin alone.
 6. AuthZ: `authorize` / `enforceLocally` before privileged client actions (server always re-checks).
 
 **Using-party** (desktop apps, Outlook add-ins): do **not** use Better Auth for licensing. DeviceID → copy paste JSON → portal Settings → Devices → paste signed snapshot → `restore()` / `pasteLicense()`. Public `GET /api/v1/plans` may still be used for shop CTAs without a user token.
 
 The SPA must **not** import `better-auth` server plugins or private core binaries.
+
+Web hosts on another site than billing import `@2key/browser-sdk/web` (no
+`@2key/dp-ts` / `node:crypto`). Sign-in, sign-up, bind and token calls save the
+bearer plugin's `set-auth-token` header, so the host stays signed in without the
+`SameSite=Lax` cookie; `signOut` clears it. See the package README.
 
 See [portal-migration.md](portal-migration.md) and [auth-protocol.md](auth-protocol.md).
 

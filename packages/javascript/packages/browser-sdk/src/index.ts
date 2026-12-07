@@ -9,6 +9,7 @@
  * - `@2key/browser-sdk/billing` — Billing (license, session, plans, usage)
  * - `@2key/browser-sdk/authorize` — pure AuthZ algebra
  * - `@2key/browser-sdk/dp` — DP Admin / Device / Machine AuthN HTTP
+ * - `@2key/browser-sdk/web` — browser-safe auth + billing API client (no `node:crypto`)
  */
 
 // AuthN
@@ -17,9 +18,17 @@ export {
   acquireUsingPartyApiToken,
   bindOrganization,
   exchangeOneTimeToken,
+  generateOneTimeToken,
   portalHandoffUrl,
+  portalUrlSignedIn,
+  signOut,
+  captureAuthSessionToken,
+  clearAuthSessionToken,
+  readAuthSessionToken,
+  saveAuthSessionToken,
   authBaseUrl,
   officeSocialStartUrl,
+  portalLoginUrl,
   portalPathUrl,
   resolvedPortalBaseUrl,
   shopUrl,

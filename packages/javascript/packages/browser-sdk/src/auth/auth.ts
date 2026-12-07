@@ -1,7 +1,12 @@
 import type { SdkConfig } from "../billing/config.js";
 import { TwoKeyError } from "../billing/errors.js";
-import { readAuthSessionToken, saveAuthSessionToken } from "./auth-session-store.js";
-import { authBaseUrl, portalPathUrl } from "./portal.js";
+import {
+  captureAuthSessionToken,
+  clearAuthSessionToken,
+  readAuthSessionToken,
+  saveAuthSessionToken,
+} from "./auth-session-store.js";
+import { authBaseUrl, portalLoginUrl, portalPathUrl } from "./portal.js";
 
 /** Personal paying-party slug. Using-party hosts bind this when the session has no org. */
 export const PERSONAL_ORG_SLUG = "me";
@@ -108,6 +113,9 @@ export async function acquireApiToken(
   } catch (e) {
     throw new TwoKeyError("network", "Network error minting billing API token", String(e));
   }
+  if (res.ok) {
+    captureAuthSessionToken(config, res);
+  }
 
   let body: unknown;
   try {
@@ -174,6 +182,9 @@ export async function bindOrganization(
     });
   } catch (e) {
     throw new TwoKeyError("network", "Network error binding organization", String(e));
+  }
+  if (res.ok) {
+    captureAuthSessionToken(config, res);
   }
 
   const json = await res.json().catch(() => ({}));
@@ -278,25 +289,141 @@ export async function exchangeOneTimeToken(
     : acquireApiToken(config, mintOpts);
 }
 
+/** Portal session-handoff page (`billing-portal` route `/auth/handoff`). */
+export const PORTAL_HANDOFF_PATH = "/auth/handoff";
+
 /**
- * Build a portal handoff URL. Host supplies the one-time token from Better Auth
- * `oneTimeToken` (or equivalent) — this helper only joins path + query.
+ * Build a portal handoff URL:
+ * `{portal}/auth/handoff?redirect={path}&token={ott}[&slug={slug}]`.
+ *
+ * The portal's handoff page reads `token` (verifies it with
+ * `POST /api/auth/one-time-token/verify`), `redirect` (portal path to open after
+ * sign-in) and keeps the rest of the query (e.g. `slug`) for the bind-org step.
+ * The one-time token comes from {@link generateOneTimeToken}; see
+ * {@link portalUrlSignedIn} for both steps at once.
  */
 export function portalHandoffUrl(
   config: SdkConfig,
-  opts: { redirectPath: string; ott: string; query?: Record<string, string> },
+  opts: { redirectPath: string; ott: string; slug?: string; query?: Record<string, string> },
 ): string {
-  const base = portalPathUrl(config, "/auth/handoff");
-  const u = new URL(base);
-  const redirect = opts.redirectPath.startsWith("/")
-    ? opts.redirectPath
-    : `/${opts.redirectPath}`;
-  u.searchParams.set("redirect", redirect);
-  u.searchParams.set("ott", opts.ott);
+  const u = new URL(portalPathUrl(config, PORTAL_HANDOFF_PATH));
   if (opts.query) {
     for (const [k, v] of Object.entries(opts.query)) {
       u.searchParams.set(k, v);
     }
   }
+  const redirect = opts.redirectPath.startsWith("/")
+    ? opts.redirectPath
+    : `/${opts.redirectPath}`;
+  u.searchParams.set("redirect", redirect);
+  u.searchParams.set("token", opts.ott);
+  const slug = opts.slug?.trim();
+  if (slug) {
+    u.searchParams.set("slug", slug);
+  }
   return u.toString();
+}
+
+/**
+ * `GET /api/auth/one-time-token/generate` — mint a single-use token for the
+ * current Better Auth session (saved bearer and/or cookie). Feed it to
+ * {@link portalHandoffUrl} to open the portal already signed in.
+ */
+export async function generateOneTimeToken(
+  config: SdkConfig,
+  opts?: { fetchImpl?: typeof fetch; sessionToken?: string },
+): Promise<string> {
+  const fetchImpl = opts?.fetchImpl ?? fetch.bind(globalThis);
+  const url = `${authBaseUrl(config)}/one-time-token/generate`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: "GET",
+      headers: authSessionHeaders(config, opts),
+      credentials: "include",
+    });
+  } catch (e) {
+    throw new TwoKeyError("network", "Network error generating one-time token", String(e));
+  }
+
+  const json = await res.json().catch(() => ({}));
+  const record = asRecord(json);
+  if (!res.ok) {
+    const message =
+      stringField(record, "message") ||
+      stringField(nestedErrorRecord(record), "message") ||
+      `One-time token request failed (HTTP ${res.status}).`;
+    throw new TwoKeyError(
+      res.status === 401 || res.status === 403 ? "unauthorized" : "unknown",
+      message,
+    );
+  }
+  const data =
+    record.data && typeof record.data === "object" ? asRecord(record.data) : record;
+  const token = stringField(data, "token");
+  if (!token) {
+    throw new TwoKeyError("invalid_response", "One-time token response missing token.");
+  }
+  return token;
+}
+
+/**
+ * `POST /api/auth/sign-out` with the saved bearer (and cookie), then drop the
+ * saved session token. The local token is cleared even when the request fails;
+ * a 401 (session already gone) is not an error.
+ */
+export async function signOut(
+  config: SdkConfig,
+  opts?: { fetchImpl?: typeof fetch; sessionToken?: string },
+): Promise<void> {
+  const fetchImpl = opts?.fetchImpl ?? fetch.bind(globalThis);
+  const url = `${authBaseUrl(config)}/sign-out`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        ...authSessionHeaders(config, opts),
+        "Content-Type": "application/json",
+      },
+      credentials: "include",
+      body: "{}",
+    });
+  } catch (e) {
+    clearAuthSessionToken(config);
+    throw new TwoKeyError("network", "Network error signing out", String(e));
+  }
+  clearAuthSessionToken(config);
+  if (!res.ok && res.status !== 401) {
+    const record = asRecord(await res.json().catch(() => ({})));
+    const message =
+      stringField(record, "message") || `Sign-out failed (HTTP ${res.status}).`;
+    throw new TwoKeyError(res.status === 403 ? "unauthorized" : "unknown", message);
+  }
+}
+
+/**
+ * Portal URL that opens `redirectPath` already signed in: mints a one-time
+ * token ({@link generateOneTimeToken}) and returns {@link portalHandoffUrl}.
+ * When there is no session (401/403), returns the portal login URL
+ * (`{portal}/login?redirect={path}`) instead. Network errors are thrown.
+ *
+ * The token is single-use and short-lived: call this when the user clicks,
+ * then open the URL. To avoid popup blockers, open a blank window first and
+ * set its location once the promise resolves.
+ */
+export async function portalUrlSignedIn(
+  config: SdkConfig,
+  opts: { redirectPath: string; slug?: string; fetchImpl?: typeof fetch; sessionToken?: string },
+): Promise<string> {
+  let ott: string;
+  try {
+    ott = await generateOneTimeToken(config, opts);
+  } catch (e) {
+    if (e instanceof TwoKeyError && e.code === "unauthorized") {
+      return portalLoginUrl(config, { redirectPath: opts.redirectPath });
+    }
+    throw e;
+  }
+  return portalHandoffUrl(config, { redirectPath: opts.redirectPath, ott, slug: opts.slug });
 }
